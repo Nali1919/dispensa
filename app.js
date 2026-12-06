@@ -73,6 +73,7 @@ function showView(id) {
   if (id !== 'view-add') stopScan();
   if (id === 'view-recipes' && lastSearchVersion !== pantryVersion && pantry.length) findRecipes();
   if (id === 'view-shop') renderShopping();
+  if (typeof casaOnView === 'function') casaOnView(id);
   window.scrollTo(0, 0);
 }
 
@@ -236,7 +237,7 @@ function openSheet({ item, prefill }) {
   sheetCtx.extra = { img: d.img || null, code: d.code || null };
   $('#sheet').hidden = false; $('#sheet-backdrop').hidden = false;
 }
-function closeSheet() { $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; $('#settings').hidden = true; $('#bulk').hidden = true; sheetCtx = null; bulkCtx = null; }
+function closeSheet() { $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; $('#settings').hidden = true; $('#bulk').hidden = true; $('#csheet').hidden = true; sheetCtx = null; bulkCtx = null; }
 $('#sf-cancel').addEventListener('click', closeSheet);
 $('#sheet-backdrop').addEventListener('click', closeSheet);
 $('#sf-delete').addEventListener('click', () => {
@@ -1091,6 +1092,9 @@ const RECEIPT_SCHEMA = {
   type: 'OBJECT',
   properties: {
     leggibile: { type: 'BOOLEAN' },
+    totale: { type: 'NUMBER', nullable: true },
+    data: { type: 'STRING', nullable: true },
+    negozio: { type: 'STRING', nullable: true },
     articoli: {
       type: 'ARRAY',
       items: {
@@ -1116,6 +1120,8 @@ Regole:
 - Se lo stesso prodotto compare su più righe, unisci le righe sommando le quantità.
 - "alimento_id": l'id più adatto dall'ELENCO ALIMENTI fornito, oppure null se nessuno è adatto.
 - Se le foto sono più parti dello stesso scontrino, non duplicare le righe che si sovrappongono.
+- "totale": l'importo TOTALE pagato in euro (numero, es. 43.2), quello dell'intero scontrino; null se non leggibile.
+- "data": la data dello scontrino nel formato AAAA-MM-GG; null se non leggibile. "negozio": il nome del punto vendita; null se non leggibile.
 - Se l'immagine non è uno scontrino leggibile, metti leggibile=false e articoli vuoto.`;
 
 $('#btn-receipt-read').addEventListener('click', async () => {
@@ -1145,6 +1151,8 @@ $('#btn-receipt-read').addEventListener('click', async () => {
         name: a.nome.trim(), qty: Math.max(1, a.quantita || 1), src: a.riga_scontrino,
         foodId: FOOD_BY_ID[a.alimento_id] ? a.alimento_id : (mapProductToFood({}, a.nome)?.id || null),
       })),
+      // dopo aver aggiunto i prodotti, propone di registrare il totale come spesa (modulo Casa)
+      onSaved: () => { if (res.totale > 0 && typeof casaOfferReceiptExpense === 'function') setTimeout(() => casaOfferReceiptExpense(res), 300); },
     });
   } catch (err) {
     status.textContent = geminiErrorText(err);
@@ -1181,7 +1189,7 @@ $('#s-close').addEventListener('click', () => {
   saveSettings(); quotaHit = false; closeSheet(); lastSearchVersion = -1;
 });
 $('#s-export').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify({ version: 3, pantry, savedRecipes, shopping }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ version: 4, pantry, savedRecipes, shopping, casa: typeof casaExport === 'function' ? casaExport() : undefined }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `dispensa-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -1191,10 +1199,11 @@ $('#s-import').addEventListener('change', async (e) => {
   try {
     const d = JSON.parse(await file.text());
     if (!Array.isArray(d.pantry)) throw new Error();
-    if (!confirm(`Sostituire la dispensa attuale con ${d.pantry.length} prodotti dal backup?`)) return;
+    if (!confirm(`Ripristinare il backup? Sostituisce i dati attuali (${d.pantry.length} prodotti in dispensa${d.casa ? `, ${(d.casa.tx || []).length} movimenti, ${(d.casa.rem || []).length} promemoria` : ''}).`)) return;
     pantry = d.pantry.filter((p) => p && p.id && p.name); savePantry();
     if (Array.isArray(d.savedRecipes)) { savedRecipes = d.savedRecipes.filter((s) => s?.rec?.titolo); store.set('savedRecipes', savedRecipes); renderSaved(); }
     if (Array.isArray(d.shopping)) { shopping = d.shopping.filter((s) => s && s.id && s.name); saveShopping(); }
+    if (d.casa && typeof casaImport === 'function') casaImport(d.casa);
     toast('Backup importato');
   } catch { toast('File di backup non valido'); }
   e.target.value = '';

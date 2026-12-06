@@ -1,7 +1,7 @@
 {
-  "name": "Dispensa Smart",
-  "short_name": "Dispensa",
-  "description": "Scansiona la spesa, gestisci la dispensa e trova ricette.",
+  "name": "Casa Smart",
+  "short_name": "Casa Smart",
+  "description": "Dispensa, ricette, spese e promemoria di casa.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f6f4ef",

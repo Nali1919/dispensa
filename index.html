@@ -3,21 +3,74 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Dispensa Smart</title>
+  <title>Casa Smart</title>
   <meta name="theme-color" content="#2f7d4f">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Dispensa">
+  <meta name="apple-mobile-web-app-title" content="Casa Smart">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <h1>🥕 Dispensa Smart</h1>
+    <div class="mod-switch" role="tablist" aria-label="Modulo">
+      <button class="mod active" data-mod="cucina" role="tab">🍳 Cucina</button>
+      <button class="mod" data-mod="casa" role="tab">🏠 Casa<i id="casa-badge" class="mod-badge" hidden></i></button>
+    </div>
     <button class="icon-btn" id="btn-settings" aria-label="Impostazioni">⚙️</button>
   </header>
 
   <main>
+    <!-- ===== CASA: OGGI ===== -->
+    <section id="view-today" class="view">
+      <div class="card">
+        <h2>✨ Scrivi cosa devi fare o cosa hai speso</h2>
+        <form id="nl-form">
+          <textarea id="nl-input" rows="2" placeholder="Es. dentista giovedì alle 15 · benzina 50 euro · bolletta luce 80 € ogni 2 mesi, scade il 20"></textarea>
+          <button class="btn primary full" type="submit" id="nl-btn" style="margin-top:8px">✨ Aggiungi</button>
+        </form>
+        <p id="nl-status" class="muted small"></p>
+      </div>
+      <div id="today-body"></div>
+    </section>
+
+    <!-- ===== CASA: MOVIMENTI ===== -->
+    <section id="view-money" class="view">
+      <div class="month-nav"><button data-mnav="-1" aria-label="Mese precedente">◀</button><b id="money-month"></b><button data-mnav="1" aria-label="Mese successivo">▶</button></div>
+      <div id="money-summary" class="summary money"></div>
+      <input type="search" id="money-search" placeholder="🔎 Cerca nelle note…" autocomplete="off">
+      <div class="chips" id="money-filter"></div>
+      <div id="money-list"></div>
+      <div class="card">
+        <div class="row-between"><h2>🔁 Spese ricorrenti</h2><button class="btn secondary" id="btn-add-rec">+ Nuova</button></div>
+        <div id="rec-list"></div>
+      </div>
+      <button class="fab" id="fab-money" aria-label="Nuovo movimento">+</button>
+    </section>
+
+    <!-- ===== CASA: PROMEMORIA ===== -->
+    <section id="view-rem" class="view">
+      <div id="rem-list"></div>
+      <details class="card" id="rem-done-box"><summary>✅ Completati</summary><div id="rem-done"></div></details>
+      <button class="fab" id="fab-rem" aria-label="Nuovo promemoria">+</button>
+    </section>
+
+    <!-- ===== CASA: RIEPILOGO ===== -->
+    <section id="view-stats" class="view">
+      <div class="month-nav"><button data-snav="-1" aria-label="Mese precedente">◀</button><b id="stats-month"></b><button data-snav="1" aria-label="Mese successivo">▶</button></div>
+      <div id="stats-summary" class="summary money"></div>
+      <div class="card viz-root"><h2>Uscite per categoria</h2><div id="stats-cats"></div></div>
+      <div class="card viz-root"><h2>Ultimi 6 mesi</h2><div id="stats-bars"></div></div>
+      <div class="card">
+        <div class="row-between"><h2>🎯 Budget mensile</h2><button class="btn secondary" id="btn-budget">Modifica</button></div>
+        <div id="stats-budget"></div>
+      </div>
+      <div class="card">
+        <div class="row-between"><h2>🏷️ Categorie</h2><button class="btn secondary" id="btn-cat-add">+ Nuova</button></div>
+        <div id="cat-list"></div>
+      </div>
+    </section>
+
     <!-- DISPENSA -->
     <section id="view-pantry" class="view active">
       <div id="pantry-summary" class="summary"></div>
@@ -187,6 +240,10 @@
     </div>
   </div>
 
+  <!-- SCHEDA GENERICA DEL MODULO CASA (movimento, ricorrente, promemoria, budget, categoria) -->
+  <div id="csheet" class="sheet" hidden><form id="csheet-form" autocomplete="off"></form></div>
+  <div id="chart-tip" class="chart-tip" hidden></div>
+
   <!-- IMPOSTAZIONI -->
   <div id="settings" class="sheet" hidden>
     <h2>Impostazioni</h2>
@@ -203,21 +260,26 @@
       <label class="btn secondary">⬆️ Importa backup<input type="file" id="s-import" accept="application/json" hidden></label>
       <button class="btn danger" id="s-clear">Svuota dispensa</button>
     </div>
-    <p class="muted small">Dati prodotti: Open Food Facts · Ricette: TheMealDB · Traduzioni: MyMemory · Ricette su richiesta: Google Gemini. La dispensa è salvata solo su questo dispositivo.</p>
+    <p class="muted small">Dati prodotti: Open Food Facts · Ricette: TheMealDB · Traduzioni: MyMemory · Ricette e testo libero: Google Gemini. La dispensa è salvata solo su questo dispositivo.</p>
     <button class="btn primary full" id="s-close">Chiudi</button>
   </div>
 
   <div id="toast" class="toast" hidden></div>
 
   <nav class="tabbar">
-    <button class="tab active" data-view="view-pantry"><span>🧺</span>Dispensa</button>
-    <button class="tab" data-view="view-add"><span>➕</span>Aggiungi</button>
-    <button class="tab" data-view="view-recipes"><span>🍳</span>Ricette</button>
-    <button class="tab" data-view="view-shop"><span>🛒</span>Spesa<i id="shop-badge" class="tab-badge" hidden></i></button>
+    <button class="tab active" data-mod="cucina" data-view="view-pantry"><span>🧺</span>Dispensa</button>
+    <button class="tab" data-mod="cucina" data-view="view-add"><span>➕</span>Aggiungi</button>
+    <button class="tab" data-mod="cucina" data-view="view-recipes"><span>🍳</span>Ricette</button>
+    <button class="tab" data-mod="cucina" data-view="view-shop"><span>🛒</span>Spesa<i id="shop-badge" class="tab-badge" hidden></i></button>
+    <button class="tab" data-mod="casa" data-view="view-today" hidden><span>📅</span>Oggi<i id="today-badge" class="tab-badge" hidden></i></button>
+    <button class="tab" data-mod="casa" data-view="view-money" hidden><span>💶</span>Movimenti</button>
+    <button class="tab" data-mod="casa" data-view="view-rem" hidden><span>⏰</span>Promemoria</button>
+    <button class="tab" data-mod="casa" data-view="view-stats" hidden><span>📊</span>Riepilogo</button>
   </nav>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="data.js"></script>
   <script src="app.js"></script>
+  <script src="casa.js"></script>
 </body>
 </html>
