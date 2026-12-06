@@ -53,6 +53,31 @@
     <!-- RICETTE -->
     <section id="view-recipes" class="view">
       <div class="card">
+        <h2>✨ Chiedi una ricetta</h2>
+        <p class="muted">Scrivi cosa ti va: l'app inventa una ricetta con quello che hai in dispensa.</p>
+        <textarea id="ai-prompt" rows="2" placeholder="Es. una cena veloce senza forno"></textarea>
+        <div class="chips" id="ai-chips">
+          <button class="chip" data-p="Usa soprattutto i prodotti che stanno per scadere">⏰ Svuota-scadenze</button>
+          <button class="chip" data-p="Una cena veloce, pronta in meno di 20 minuti">⚡ Veloce</button>
+          <button class="chip" data-p="Un primo piatto della tradizione italiana">🍝 Primo italiano</button>
+          <button class="chip" data-p="Un piatto vegetariano">🥦 Vegetariano</button>
+          <button class="chip" data-p="Un dolce semplice">🍰 Dolce</button>
+          <button class="chip" data-p="Un piatto leggero e sano">🥗 Leggero</button>
+        </div>
+        <div class="row">
+          <label class="check">Persone
+            <select id="ai-people"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
+          </label>
+          <label class="check"><input type="checkbox" id="ai-only"> Solo ciò che ho</label>
+        </div>
+        <button class="btn primary full" id="btn-ai" style="margin-top:12px">✨ Crea ricetta</button>
+        <p id="ai-status" class="muted small"></p>
+        <div id="ai-saved"></div>
+      </div>
+
+      <div class="card">
+        <h2>📚 Dal ricettario</h2>
+        <p class="muted">Ricette esistenti (TheMealDB) ordinate per ingredienti che hai già.</p>
         <div class="filters">
           <label class="check"><input type="checkbox" id="f-italian"> Solo cucina italiana</label>
           <label class="check">Mancanti max
@@ -119,6 +144,9 @@
   <div id="settings" class="sheet" hidden>
     <h2>Impostazioni</h2>
     <label class="check"><input type="checkbox" id="s-basics"> Considera sempre disponibili sale, pepe, olio e acqua</label>
+    <label>Chiave API Google Gemini <span class="muted small">(gratuita, per "Chiedi una ricetta": creala su <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Resta salvata solo su questo dispositivo)</span>
+      <input id="s-gemini" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
+    </label>
     <label>Email per il traduttore MyMemory <span class="muted small">(facoltativa: alza il limite gratuito da 5.000 a 50.000 caratteri al giorno)</span>
       <input id="s-email" type="email" placeholder="nome@esempio.it" autocomplete="email">
     </label>
@@ -127,7 +155,7 @@
       <label class="btn secondary">⬆️ Importa backup<input type="file" id="s-import" accept="application/json" hidden></label>
       <button class="btn danger" id="s-clear">Svuota dispensa</button>
     </div>
-    <p class="muted small">Dati prodotti: Open Food Facts · Ricette: TheMealDB · Traduzioni: MyMemory. La dispensa è salvata solo su questo dispositivo.</p>
+    <p class="muted small">Dati prodotti: Open Food Facts · Ricette: TheMealDB · Traduzioni: MyMemory · Ricette su richiesta: Google Gemini. La dispensa è salvata solo su questo dispositivo.</p>
     <button class="btn primary full" id="s-close">Chiudi</button>
   </div>
 

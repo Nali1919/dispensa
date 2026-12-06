@@ -521,6 +521,9 @@ function cooked(r) {
   const { byName } = ownedSets();
   const used = new Set();
   r.ings.forEach((x) => (byName[x.name.toLowerCase()] || []).forEach((p) => used.add(p)));
+  consumeItems(used);
+}
+function consumeItems(used) {
   if (!used.size) { toast('Nessun prodotto della dispensa da aggiornare'); return; }
   const names = [...used].map((p) => `• ${p.name} (${p.qty})`).join('\n');
   if (!confirm(`Scalo 1 unità da questi prodotti?\n\n${names}\n\nQuelli a quantità 1 verranno tolti.`)) return;
@@ -529,17 +532,234 @@ function cooked(r) {
   savePantry(); closeRecipe(); toast('Dispensa aggiornata. Buon appetito! 😋');
 }
 
+/* ================= Ricette su richiesta (Google Gemini) ================= */
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/';
+let savedRecipes = store.get('savedRecipes', []);
+
+class GeminiError extends Error {}
+
+async function geminiFetch(path, key, body) {
+  const r = await fetch(GEMINI + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'x-goog-api-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const reason = d.error?.details?.find((x) => x.reason)?.reason || d.error?.status || '';
+    const err = new GeminiError(d.error?.message || 'HTTP ' + r.status);
+    err.status = r.status; err.reason = reason;
+    throw err;
+  }
+  return d;
+}
+
+// Sceglie un modello "flash" disponibile per questa chiave (i nomi dei modelli cambiano nel tempo)
+async function geminiModel(key, refresh) {
+  if (!refresh && settings.geminiModel) return settings.geminiModel;
+  const d = await geminiFetch('models?pageSize=200', key);
+  const ok = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map((m) => m.name.replace(/^models\//, ''))
+    .filter((n) => /flash/.test(n) && !/(lite|image|tts|audio|live|thinking|exp|8b)/.test(n));
+  const pick = ok.find((n) => n === 'gemini-flash-latest') ||
+    ok.filter((n) => !/preview/.test(n)).sort((a, b) => parseFloat(b.replace(/[^\d.]/g, '')) - parseFloat(a.replace(/[^\d.]/g, '')))[0] || ok[0];
+  if (!pick) throw new GeminiError('Nessun modello Gemini disponibile per questa chiave.');
+  settings.geminiModel = pick; saveSettings();
+  return pick;
+}
+
+const AI_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    titolo: { type: 'STRING' },
+    descrizione: { type: 'STRING' },
+    porzioni: { type: 'INTEGER' },
+    tempo_minuti: { type: 'INTEGER' },
+    difficolta: { type: 'STRING', enum: ['facile', 'media', 'difficile'] },
+    ingredienti: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          nome: { type: 'STRING' },
+          quantita: { type: 'STRING' },
+          stato: { type: 'STRING', enum: ['dispensa', 'base', 'da_comprare'] },
+          rif_dispensa: { type: 'INTEGER', nullable: true },
+        },
+        required: ['nome', 'quantita', 'stato'],
+      },
+    },
+    passaggi: { type: 'ARRAY', items: { type: 'STRING' } },
+    consiglio: { type: 'STRING' },
+  },
+  required: ['titolo', 'descrizione', 'porzioni', 'tempo_minuti', 'difficolta', 'ingredienti', 'passaggi'],
+};
+
+function buildPrompt(request, people, onlyOwned) {
+  const lines = pantry.map((p, i) => {
+    const d = daysLeft(p.exp);
+    const exp = d == null ? '' : d < 0 ? ', SCADUTO' : d === 0 ? ', scade OGGI' : d <= 3 ? `, scade tra ${d} giorni` : '';
+    const f = FOOD_BY_ID[p.foodId];
+    return `[${i}] ${p.name}${f && f.it !== p.name ? ` (${f.it})` : ''}, quantità ${p.qty}${exp}`;
+  });
+  return [
+    'DISPENSA ATTUALE (numero tra parentesi quadre = riferimento):',
+    lines.length ? lines.join('\n') : '(vuota)',
+    '',
+    settings.basics ? 'Sempre disponibili in casa (stato "base"): sale, pepe, olio d\'oliva, acqua.' : 'Non dare per scontato nessun ingrediente oltre a quelli in dispensa.',
+    `Persone: ${people}.`,
+    onlyOwned
+      ? 'VINCOLO: usa SOLO ingredienti della dispensa e quelli di base. Nessun ingrediente da comprare.'
+      : 'Puoi aggiungere al massimo 3 ingredienti da comprare, solo se migliorano davvero il piatto.',
+    '',
+    `RICHIESTA: ${request || 'Proponi tu la ricetta migliore con quello che ho, privilegiando ciò che scade prima.'}`,
+  ].join('\n');
+}
+
+const AI_SYSTEM = `Sei uno chef casalingo italiano esperto. Crei ricette realistiche e collaudate, in italiano, con dosi precise in unità italiane (g, ml, cucchiai, q.b.).
+Regole:
+- Usa per quanto possibile gli ingredienti della dispensa, dando priorità a quelli che scadono prima. Non usare prodotti scaduti.
+- Per ogni ingrediente indica "stato": "dispensa" se viene dalla dispensa (e metti in "rif_dispensa" il numero tra parentesi quadre), "base" per gli ingredienti sempre disponibili, "da_comprare" per tutto il resto.
+- Non dichiarare mai "dispensa" un ingrediente che non è nell'elenco.
+- Passaggi chiari e numerabili, uno per elemento, senza numerazione nel testo.
+- "consiglio": un suggerimento breve (variante, conservazione o abbinamento).
+- Se la richiesta non riguarda la cucina, proponi comunque una ricetta adatta alla dispensa.`;
+
+async function askRecipe() {
+  const key = settings.geminiKey;
+  const status = $('#ai-status');
+  if (!key) {
+    status.innerHTML = 'Per usare questa funzione inserisci la tua chiave gratuita di Google Gemini nelle <a href="#" id="go-settings">impostazioni ⚙️</a>.';
+    $('#go-settings').addEventListener('click', (e) => { e.preventDefault(); openSettings(); });
+    return;
+  }
+  const request = $('#ai-prompt').value.trim();
+  const people = +$('#ai-people').value;
+  const onlyOwned = $('#ai-only').checked;
+  const snapshot = pantry.map((p) => p.id);
+  $('#btn-ai').disabled = true; status.textContent = '👨‍🍳 Lo chef sta pensando…';
+  try {
+    let model = await geminiModel(key);
+    const body = {
+      systemInstruction: { parts: [{ text: AI_SYSTEM }] },
+      contents: [{ role: 'user', parts: [{ text: buildPrompt(request, people, onlyOwned) }] }],
+      generationConfig: { responseMimeType: 'application/json', responseSchema: AI_SCHEMA, temperature: 0.9 },
+    };
+    let d;
+    for (let attempt = 0; ; attempt++) {
+      try { d = await geminiFetch(`models/${model}:generateContent`, key, body); break; } catch (e) {
+        if (attempt >= 2) throw e;
+        if (e.status === 404) { model = await geminiModel(key, true); continue; }
+        if (e.status === 503 || e.status === 500) { await new Promise((r) => setTimeout(r, 2000)); continue; }
+        throw e;
+      }
+    }
+    const text = d.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+    if (!text) throw new GeminiError(d.promptFeedback?.blockReason ? 'Richiesta bloccata dai filtri di Gemini: prova a riformularla.' : 'Risposta vuota da Gemini, riprova.');
+    const rec = JSON.parse(text);
+    // collega gli ingredienti agli elementi della dispensa (per "L'ho cucinata")
+    rec.ingredienti.forEach((x) => {
+      const id = Number.isInteger(x.rif_dispensa) ? snapshot[x.rif_dispensa] : null;
+      x.pid = id && pantry.some((p) => p.id === id) ? id : null;
+      if (x.stato === 'dispensa' && !x.pid) x.stato = 'da_comprare';
+      delete x.rif_dispensa;
+    });
+    rec.richiesta = request; rec.creata = Date.now();
+    status.textContent = '';
+    openAiRecipe(rec);
+  } catch (e) {
+    status.textContent = geminiErrorText(e);
+  } finally {
+    $('#btn-ai').disabled = false;
+  }
+}
+
+function geminiErrorText(e) {
+  if (e instanceof SyntaxError) return 'Gemini ha risposto in modo inatteso. Riprova.';
+  if (!(e instanceof GeminiError)) return navigator.onLine === false ? 'Sei offline: controlla la connessione.' : 'Errore di rete, riprova.';
+  if (e.reason === 'API_KEY_INVALID' || e.status === 400 && /key/i.test(e.message)) return 'La chiave Gemini non è valida: controllala nelle impostazioni ⚙️.';
+  if (e.status === 429) return 'Hai raggiunto il limite gratuito di Gemini per ora. Riprova tra qualche minuto (o domani).';
+  if (e.status === 403) return 'Gemini ha rifiutato la richiesta: verifica che la chiave sia attiva su aistudio.google.com.';
+  if (e.status >= 500) return 'Gemini è sovraccarico in questo momento, riprova tra poco.';
+  return 'Errore Gemini: ' + e.message;
+}
+
+function openAiRecipe(rec, savedId) {
+  currentRecipe = rec;
+  const label = { dispensa: '✅', base: '🧂', da_comprare: '🛒' };
+  const toBuy = rec.ingredienti.filter((x) => x.stato === 'da_comprare').length;
+  $('#rd-title-bar').textContent = rec.titolo;
+  $('#rd-body').innerHTML = `
+    <div class="ai-hero">👨‍🍳</div>
+    <div class="rd-content">
+      <h2>${esc(rec.titolo)}</h2>
+      <p class="muted">${esc(rec.descrizione || '')}</p>
+      <div class="tags">
+        <span class="badge ok">⏱ ${esc(rec.tempo_minuti)} min</span>
+        <span class="badge ok">👥 ${esc(rec.porzioni)}</span>
+        <span class="badge ok">${esc(rec.difficolta)}</span>
+        <span class="badge ${toBuy ? 'warn' : 'ok'}">${toBuy ? toBuy + ' da comprare' : 'hai tutto'}</span>
+      </div>
+      <h3>Ingredienti</h3>
+      <ul class="ing-list">${rec.ingredienti.map((x) => `<li class="${x.stato === 'da_comprare' ? 'miss' : ''}"><span class="mark">${label[x.stato] || '•'}</span><span class="nm">${esc(x.nome)}</span><span class="meas">${esc(x.quantita)}</span></li>`).join('')}</ul>
+      <h3>Preparazione</h3>
+      <ol class="steps">${rec.passaggi.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+      ${rec.consiglio ? `<div class="note">💡 ${esc(rec.consiglio)}</div>` : ''}
+      <p class="muted small">Ricetta creata dall'intelligenza artificiale: controlla dosi e cotture con buon senso.</p>
+      <div class="row wrap">
+        ${savedId ? `<button class="btn danger" id="ai-unsave">🗑 Elimina dai salvati</button>` : `<button class="btn secondary" id="ai-save">⭐ Salva ricetta</button>`}
+        <button class="btn secondary" id="ai-again">🔄 Un'altra</button>
+      </div>
+      <button class="btn primary full" style="margin-top:16px" id="rd-cooked">🍽️ L'ho cucinata: aggiorna la dispensa</button>
+    </div>`;
+  $('#recipe-detail').hidden = false; $('#recipe-detail').scrollTop = 0;
+  document.body.style.overflow = 'hidden';
+  $('#ai-save')?.addEventListener('click', (e) => {
+    savedRecipes.unshift({ id: String(Date.now()), rec }); store.set('savedRecipes', savedRecipes); renderSaved();
+    e.target.disabled = true; e.target.textContent = '⭐ Salvata'; toast('Ricetta salvata');
+  });
+  $('#ai-unsave')?.addEventListener('click', () => {
+    savedRecipes = savedRecipes.filter((s) => s.id !== savedId); store.set('savedRecipes', savedRecipes); renderSaved();
+    closeRecipe(); toast('Ricetta eliminata');
+  });
+  $('#ai-again').addEventListener('click', () => { closeRecipe(); askRecipe(); });
+  $('#rd-cooked').addEventListener('click', () => {
+    const used = new Set(rec.ingredienti.map((x) => pantry.find((p) => p.id === x.pid)).filter(Boolean));
+    consumeItems(used);
+  });
+}
+
+function renderSaved() {
+  const el = $('#ai-saved');
+  if (!savedRecipes.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="saved-list"><div class="group-title" style="margin-top:0">⭐ Ricette salvate</div>${savedRecipes.map((s) => `
+    <div class="saved-item" data-saved="${s.id}"><span>👨‍🍳</span><span class="grow">${esc(s.rec.titolo)}</span><span class="muted small">${esc(s.rec.tempo_minuti)} min</span></div>`).join('')}</div>`;
+}
+$('#ai-saved').addEventListener('click', (e) => {
+  const it = e.target.closest('[data-saved]'); if (!it) return;
+  const s = savedRecipes.find((x) => x.id === it.dataset.saved); if (s) openAiRecipe(s.rec, s.id);
+});
+$('#ai-chips').addEventListener('click', (e) => {
+  const c = e.target.closest('[data-p]'); if (!c) return;
+  $('#ai-prompt').value = c.dataset.p;
+});
+$('#btn-ai').addEventListener('click', askRecipe);
+
 /* ================= Impostazioni ================= */
-$('#btn-settings').addEventListener('click', () => {
+$('#btn-settings').addEventListener('click', openSettings);
+function openSettings() {
+  $('#s-gemini').value = settings.geminiKey || '';
   $('#s-basics').checked = settings.basics; $('#s-email').value = settings.email;
   $('#settings').hidden = false; $('#sheet-backdrop').hidden = false;
-});
+}
 $('#s-close').addEventListener('click', () => {
+  const key = $('#s-gemini').value.trim();
+  if (key !== (settings.geminiKey || '')) { settings.geminiKey = key; settings.geminiModel = null; $('#ai-status').textContent = ''; }
   settings.basics = $('#s-basics').checked; settings.email = $('#s-email').value.trim();
   saveSettings(); quotaHit = false; closeSheet(); lastSearchVersion = -1;
 });
 $('#s-export').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify({ version: 1, pantry }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ version: 2, pantry, savedRecipes }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `dispensa-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -550,7 +770,9 @@ $('#s-import').addEventListener('change', async (e) => {
     const d = JSON.parse(await file.text());
     if (!Array.isArray(d.pantry)) throw new Error();
     if (!confirm(`Sostituire la dispensa attuale con ${d.pantry.length} prodotti dal backup?`)) return;
-    pantry = d.pantry.filter((p) => p && p.id && p.name); savePantry(); toast('Backup importato');
+    pantry = d.pantry.filter((p) => p && p.id && p.name); savePantry();
+    if (Array.isArray(d.savedRecipes)) { savedRecipes = d.savedRecipes.filter((s) => s?.rec?.titolo); store.set('savedRecipes', savedRecipes); renderSaved(); }
+    toast('Backup importato');
   } catch { toast('File di backup non valido'); }
   e.target.value = '';
 });
@@ -561,3 +783,4 @@ $('#s-clear').addEventListener('click', () => {
 /* ================= Avvio ================= */
 renderPantry();
 renderFoods();
+renderSaved();
