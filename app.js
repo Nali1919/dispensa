@@ -997,6 +997,7 @@ function geminiErrorText(e) {
     return 'Impossibile contattare Gemini (' + (e.message || e) + '). Se usi un blocco pubblicità o una VPN, prova a disattivarli.';
   }
   if (e.reason === 'NOKEY') return 'Inserisci la chiave gratuita di Gemini nelle impostazioni ⚙️.';
+  if (isKeyError(e) && keyLostDot(settings.geminiKey)) return KEY_DOT_MSG.replace('qui.', 'nelle impostazioni ⚙️.');
   if (isKeyError(e)) return `La chiave Gemini non è accettata da Google (${e.message}). Apri le impostazioni ⚙️ e usa "Prova la chiave".`;
   if (e.reason === 'DAILY_OUT') return 'Limite gratuito di oggi esaurito su entrambi i modelli. Riprova domani (nessun costo).';
   if (e.status === 429) return 'Troppe richieste ravvicinate: aspetta un minuto e riprova.';
@@ -1314,12 +1315,16 @@ function openSettings() {
   $('#settings').hidden = false; $('#sheet-backdrop').hidden = false;
 }
 // Toglie spazi e caratteri invisibili che il copia-incolla dal telefono può aggiungere
-// (il punto resta: alcune chiavi nuove di Google lo contengono, es. "AQ.…")
+// (il punto resta: le chiavi nuove di AI Studio, dal 2026, iniziano con "AQ.")
+// Le versioni precedenti dell'app toglievano il punto: una chiave "AQ…" senza punto va reincollata.
+const keyLostDot = (k) => /^AQ[^.]/.test(k || '');
+const KEY_DOT_MSG = 'La chiave salvata è rovinata: è una chiave nuova "AQ." ma le manca il punto (lo toglieva una versione precedente dell\'app). Ricopiala da aistudio.google.com/apikey con il pulsante "Copia" e incollala di nuovo qui.';
 function cleanKey(k) { return (k || '').replace(/[^A-Za-z0-9_.-]/g, ''); }
 function keyProblem(raw) {
   if (!raw.trim()) return '';
   if (/[…]|\.\.\./.test(raw)) return 'La chiave contiene dei puntini di sospensione: hai copiato la versione abbreviata. Su AI Studio apri la chiave e usa il pulsante "Copia".';
   const k = cleanKey(raw);
+  if (keyLostDot(k)) return KEY_DOT_MSG;
   if (k.startsWith('AIza') && k.length !== 39) return `La chiave sembra incompleta (${k.length} caratteri invece di 39). Ricopiala con il pulsante "Copia" di AI Studio.`;
   if (!k.startsWith('AIza') && k.length < 30) return 'La chiave sembra troppo corta. Ricopiala con il pulsante "Copia" di AI Studio.';
   return '';
@@ -1328,6 +1333,7 @@ function keyProblem(raw) {
 $('#s-test').addEventListener('click', async () => {
   const out = $('#s-test-out'), key = cleanKey($('#s-gemini').value);
   if (!key) { out.textContent = 'Incolla prima la chiave qui sopra.'; return; }
+  if (keyLostDot(key)) { out.innerHTML = `<b>${esc(KEY_DOT_MSG)}</b>`; $('#s-gemini').value = ''; $('#s-gemini').focus(); return; }
   const btn = $('#s-test'); btn.disabled = true;
   const lines = [];
   const show = () => { out.innerHTML = lines.map((l) => `<div>${l}</div>`).join(''); };
