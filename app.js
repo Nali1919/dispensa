@@ -1347,10 +1347,14 @@ $('#s-test').addEventListener('click', async () => {
     for (const model of [m.flash, m.lite].filter(Boolean)) {
       try {
         await geminiFetch(`models/${model}:generateContent`, key, { contents: [{ role: 'user', parts: [{ text: 'Rispondi solo: OK' }] }], generationConfig: { maxOutputTokens: 5 } });
-        lines.push(`✅ ${esc(model)} risponde.`); ok = true; break;
+        lines.push(`✅ ${esc(model)} risponde.`); ok = true;
+        // la chiave funziona: salvala subito (anche se poi si chiude toccando fuori)
+        if (settings.geminiKey !== key) { settings.geminiKey = key; settings.geminiModels = m; }
+        saveSettings(); $('#ai-status').textContent = '';
+        break;
       } catch (e) { lines.push(`⚠️ ${esc(model)}: ${why(e)}`); show(); }
     }
-    lines.push(ok ? '<b>Tutto a posto: chiudi con "Fatto" per salvarla.</b>' : '<b>La chiave va, ma i modelli non rispondono: riprova più tardi.</b>');
+    lines.push(ok ? '<b>Tutto a posto: chiave salvata, puoi chiudere.</b>' : '<b>La chiave va, ma i modelli non rispondono: riprova più tardi.</b>');
   } catch (e) {
     lines.push(`❌ Google rifiuta la chiave: ${why(e)}`);
     if (e.reason === 'API_KEY_INVALID' || /API key not valid|expired/i.test(e.message)) lines.push('<b>Crea una chiave nuova su aistudio.google.com/apikey, copiala con il pulsante "Copia" e incollala qui.</b>');
