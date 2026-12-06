@@ -62,6 +62,31 @@ main { max-width: 720px; margin: 0 auto; padding: 12px 16px; }
 .btn:disabled { opacity: .5; }
 
 textarea { resize: vertical; min-height: 64px; }
+.date-row { display: flex; gap: 6px; }
+.date-row input { flex: 1; min-width: 0; }
+.date-row .btn { margin-top: 4px; padding: 10px 12px; }
+.thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
+.thumbs .th { position: relative; }
+.thumbs img { width: 56px; height: 72px; object-fit: cover; border-radius: 8px; display: block; }
+.thumbs button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--danger); color: #fff; font-size: .8rem; cursor: pointer; }
+#bulk > .row:last-child { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: var(--card); margin: 0 -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.bulk-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-bottom: 8px; }
+.bulk-item.off { opacity: .45; }
+.bulk-top { display: flex; gap: 8px; align-items: center; }
+.bulk-top input[type=checkbox] { width: 22px; height: 22px; flex: none; margin: 0; }
+.bulk-top input[data-f=name] { margin: 0; font-weight: 600; }
+.bulk-bottom { display: grid; grid-template-columns: minmax(0, 1fr) 56px 132px; gap: 6px; margin-top: 6px; }
+.bulk-bottom select, .bulk-bottom input { margin: 0; padding: 8px; font-size: .88rem; }
+.bulk-item .src { font-size: .75rem; color: var(--muted); margin-top: 4px; }
+.shop-item { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
+.shop-item .box { width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--muted); display: grid; place-items: center; flex: none; font-size: .85rem; }
+.shop-item.done .box { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.shop-item.done .nm { text-decoration: line-through; color: var(--muted); }
+.shop-item .txt { min-width: 0; flex: 1; }
+.shop-item .from { font-size: .76rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shop-item .x { background: none; border: 0; color: var(--muted); font-size: 1.1rem; cursor: pointer; padding: 4px 6px; }
+.tab { position: relative; }
+.tab-badge { position: absolute; top: 4px; left: calc(50% + 6px); background: var(--danger); color: #fff; font-style: normal; font-size: .68rem; font-weight: 700; min-width: 18px; height: 18px; border-radius: 9px; display: grid; place-items: center; padding: 0 4px; }
 .sheet a, .muted a { color: var(--primary); }
 .saved-list { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 .saved-item { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer; }

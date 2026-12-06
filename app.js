@@ -72,6 +72,7 @@ function showView(id) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === id));
   if (id !== 'view-add') stopScan();
   if (id === 'view-recipes' && lastSearchVersion !== pantryVersion && pantry.length) findRecipes();
+  if (id === 'view-shop') renderShopping();
   window.scrollTo(0, 0);
 }
 
@@ -118,7 +119,12 @@ $('#pantry-list').addEventListener('click', (e) => {
   else if (t.dataset.dec) {
     const p = pantry.find((x) => x.id === t.dataset.dec);
     if (p.qty > 1) { p.qty--; savePantry(); }
-    else if (confirm(`Togliere "${p.name}" dalla dispensa?`)) { pantry = pantry.filter((x) => x !== p); savePantry(); }
+    else if (confirm(`Togliere "${p.name}" dalla dispensa?`)) {
+      pantry = pantry.filter((x) => x !== p); savePantry();
+      if (confirm(`"${p.name}" è finito. Aggiungerlo alla lista della spesa?`)) {
+        toast(addToShopping([p.name]) ? '🛒 Aggiunto alla lista della spesa' : 'Era già nella lista');
+      }
+    }
   } else if (t.dataset.edit) openSheet({ item: pantry.find((x) => x.id === t.dataset.edit) });
 });
 
@@ -135,18 +141,79 @@ function fillFoodSelect(q = '', keep = '') {
   return list;
 }
 fillFoodSelect();
-let foodTouched = false;
+let foodTouched = false, expTouched = false;
 $('#sf-food-search').addEventListener('input', (e) => {
   const list = fillFoodSelect(e.target.value);
   $('#sf-food').value = e.target.value.trim() && list.length ? list[0].id : '';
-  foodTouched = true;
+  foodTouched = true; applyEstimate();
 });
-$('#sf-food').addEventListener('change', () => { foodTouched = true; });
+$('#sf-food').addEventListener('change', () => { foodTouched = true; applyEstimate(); });
 // mentre scrivi il nome, se non hai scelto tu l'alimento, prova a indovinarlo
 $('#sf-name').addEventListener('input', (e) => {
   if (foodTouched) return;
   const f = mapProductToFood({}, e.target.value);
   $('#sf-food').value = f ? f.id : '';
+  applyEstimate();
+});
+$('#sf-exp').addEventListener('input', () => { expTouched = true; $('#sf-exp-hint').textContent = ''; });
+
+/* ---- Scadenza stimata ---- */
+function shelfDays(foodId) { const f = FOOD_BY_ID[foodId]; if (!f) return null; return SHELF_BY_ID[f.id] ?? SHELF_BY_CAT[f.c] ?? null; }
+function estimateExp(foodId) {
+  const days = shelfDays(foodId); if (days == null) return null;
+  const d = new Date(); d.setDate(d.getDate() + days); return isoDate(d);
+}
+function shelfLabel(days) {
+  if (days >= 365) { const y = Math.round(days / 365); return y === 1 ? 'circa 1 anno' : `circa ${y} anni`; }
+  if (days >= 60) return `circa ${Math.round(days / 30)} mesi`;
+  return days === 1 ? '1 giorno' : `${days} giorni`;
+}
+// imposta la scadenza stimata se l'utente non l'ha scritta lui
+function applyEstimate() {
+  if (expTouched) return;
+  const id = $('#sf-food').value, exp = estimateExp(id);
+  $('#sf-exp').value = exp || '';
+  $('#sf-exp-hint').textContent = exp ? `📅 Scadenza stimata (${shelfLabel(shelfDays(id))} per ${FOOD_BY_ID[id].it}): correggila se la confezione dice diversamente, o leggila con 📷.` : '';
+}
+
+/* ---- Data di scadenza letta da una foto (Gemini) ---- */
+const EXP_SCHEMA = {
+  type: 'OBJECT',
+  properties: { trovata: { type: 'BOOLEAN' }, data: { type: 'STRING', nullable: true }, testo_letto: { type: 'STRING' } },
+  required: ['trovata', 'testo_letto'],
+};
+async function readExpiryFromPhoto(file) {
+  const img = await imageToBase64(file, 1400, 0.85);
+  const r = await geminiJson({
+    system: 'Leggi date di scadenza stampate su confezioni alimentari italiane. Rispondi solo con il JSON richiesto.',
+    parts: [
+      { inlineData: { mimeType: 'image/jpeg', data: img } },
+      { text: `Oggi è il ${isoDate(new Date())}. Trova la data di scadenza ("da consumarsi entro", "da consumarsi preferibilmente entro", TMC, EXP, BB) e restituiscila in "data" nel formato AAAA-MM-GG.
+- Se manca il giorno (es. 03/2027 o MAR 27) usa l'ultimo giorno del mese.
+- Anno a due cifre: 20xx. Se manca l'anno, scegli la prima data futura.
+- Ignora date di produzione e lotti. Se non trovi una data metti trovata=false e data=null.
+In "testo_letto" riporta il testo della data così come lo vedi.` },
+    ],
+    schema: EXP_SCHEMA, temperature: 0,
+  });
+  return r.trovata && /^\d{4}-\d{2}-\d{2}$/.test(r.data || '') ? r : { ...r, trovata: false };
+}
+$('#sf-exp-photo').addEventListener('click', () => {
+  if (!requireKey($('#sf-exp-hint'))) return;
+  $('#sf-exp-file').click();
+});
+$('#sf-exp-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  const hint = $('#sf-exp-hint'), btn = $('#sf-exp-photo');
+  btn.disabled = true; hint.textContent = '🔎 Leggo la data…';
+  try {
+    const r = await readExpiryFromPhoto(file);
+    if (r.trovata) {
+      $('#sf-exp').value = r.data; expTouched = true;
+      hint.textContent = `✅ Letta dalla foto: "${r.testo_letto}". Controlla che sia giusta.`;
+    } else hint.textContent = `Non ho trovato una data leggibile${r.testo_letto ? ` (ho letto: "${r.testo_letto}")` : ''}. Riprova avvicinandoti e con più luce.`;
+  } catch (err) { hint.textContent = geminiErrorText(err); }
+  finally { btn.disabled = false; }
 });
 
 function openSheet({ item, prefill }) {
@@ -160,13 +227,16 @@ function openSheet({ item, prefill }) {
   foodTouched = !!d.foodId;
   $('#sf-qty').value = d.qty || 1;
   $('#sf-exp').value = d.exp || '';
+  $('#sf-exp-hint').textContent = '';
+  expTouched = !!item || !!d.exp; // in modifica non tocco la data esistente
+  applyEstimate();
   const img = $('#sf-img'); if (d.img) { img.src = d.img; img.hidden = false; } else img.hidden = true;
   $('#sf-save').textContent = item ? 'Salva' : 'Aggiungi';
   $('#sf-delete').hidden = !item;
   sheetCtx.extra = { img: d.img || null, code: d.code || null };
   $('#sheet').hidden = false; $('#sheet-backdrop').hidden = false;
 }
-function closeSheet() { $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; $('#settings').hidden = true; sheetCtx = null; }
+function closeSheet() { $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; $('#settings').hidden = true; $('#bulk').hidden = true; sheetCtx = null; bulkCtx = null; }
 $('#sf-cancel').addEventListener('click', closeSheet);
 $('#sheet-backdrop').addEventListener('click', closeSheet);
 $('#sf-delete').addEventListener('click', () => {
@@ -179,11 +249,12 @@ $('#item-form').addEventListener('submit', (e) => {
     name: $('#sf-name').value.trim(), foodId: $('#sf-food').value || null,
     qty: Math.max(1, parseInt($('#sf-qty').value, 10) || 1), exp: $('#sf-exp').value || null,
   };
-  if (sheetCtx.item) Object.assign(sheetCtx.item, data);
-  else pantry.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), ...data, ...sheetCtx.extra, added: Date.now() });
   const wasNew = !sheetCtx.item;
+  let ticked = [];
+  if (!wasNew) Object.assign(sheetCtx.item, data);
+  else { pantry.push({ id: newId(), ...data, ...sheetCtx.extra, added: Date.now() }); ticked = markBought(data); }
   savePantry(); closeSheet();
-  toast(wasNew ? `✅ ${data.name} aggiunto` : 'Modifiche salvate');
+  toast(wasNew ? `✅ ${data.name} aggiunto${ticked.length ? ' · spuntato dalla lista della spesa' : ''}` : 'Modifiche salvate');
 });
 
 /* ================= Prodotti sfusi ================= */
@@ -511,6 +582,7 @@ async function openRecipe(r) {
       <div class="row wrap">
         <button class="btn secondary" id="rd-orig">Mostra originale (inglese)</button>
         ${m.strYoutube ? `<a class="btn secondary" href="${esc(m.strYoutube)}" target="_blank" rel="noopener">▶️ Video</a>` : ''}
+        ${r.miss.length ? `<button class="btn secondary" id="rd-shop">🛒 Mancanti in lista</button>` : ''}
       </div>
       <button class="btn primary full" style="margin-top:16px" id="rd-cooked">🍽️ L'ho cucinata: aggiorna la dispensa</button>
     </div>`;
@@ -520,6 +592,7 @@ async function openRecipe(r) {
   const steps = splitSteps(m.strInstructions || '');
   $('#rd-orig').addEventListener('click', () => { renderSteps(steps); $('#rd-note').innerHTML = ''; });
   $('#rd-cooked').addEventListener('click', () => cooked(r));
+  $('#rd-shop')?.addEventListener('click', (e) => shopMissing(e.target, r.miss.map((x) => itName(x.name)), cachedTitle(m.strMeal)));
 
   try {
     const title = await translateChunk(m.strMeal);
@@ -544,6 +617,12 @@ function renderSteps(arr) { $('#rd-steps').innerHTML = arr.map((s) => `<li>${esc
 function closeRecipe() { $('#recipe-detail').hidden = true; document.body.style.overflow = ''; currentRecipe = null; }
 $('#btn-back').addEventListener('click', closeRecipe);
 
+function shopMissing(btn, names, recipeTitle) {
+  const n = addToShopping(names, 'per: ' + recipeTitle);
+  btn.disabled = true; btn.textContent = '🛒 In lista';
+  toast(n ? `🛒 ${n} ${n === 1 ? 'ingrediente aggiunto' : 'ingredienti aggiunti'} alla lista della spesa` : 'Erano già tutti nella lista');
+}
+
 function cooked(r) {
   const { byName } = ownedSets();
   const used = new Set();
@@ -555,8 +634,11 @@ function consumeItems(used) {
   const names = [...used].map((p) => `• ${p.name} (${p.qty})`).join('\n');
   if (!confirm(`Scalo 1 unità da questi prodotti?\n\n${names}\n\nQuelli a quantità 1 verranno tolti.`)) return;
   used.forEach((p) => { p.qty -= 1; });
+  const finished = pantry.filter((p) => p.qty <= 0);
   pantry = pantry.filter((p) => p.qty > 0);
-  savePantry(); closeRecipe(); toast('Dispensa aggiornata. Buon appetito! 😋');
+  savePantry(); closeRecipe();
+  if (finished.length && confirm(`Finiti: ${finished.map((p) => p.name).join(', ')}.\nAggiungerli alla lista della spesa?`)) addToShopping(finished.map((p) => p.name));
+  toast('Dispensa aggiornata. Buon appetito! 😋');
 }
 
 /* ================= Ricette su richiesta (Google Gemini) ================= */
@@ -575,24 +657,110 @@ async function geminiFetch(path, key, body) {
   if (!r.ok) {
     const reason = d.error?.details?.find((x) => x.reason)?.reason || d.error?.status || '';
     const err = new GeminiError(d.error?.message || 'HTTP ' + r.status);
-    err.status = r.status; err.reason = reason;
+    err.status = r.status; err.reason = reason; err.details = d.error?.details || [];
     throw err;
   }
   return d;
 }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Sceglie un modello "flash" disponibile per questa chiave (i nomi dei modelli cambiano nel tempo)
-async function geminiModel(key, refresh) {
-  if (!refresh && settings.geminiModel) return settings.geminiModel;
+// Sceglie i due modelli gratuiti disponibili per questa chiave: Flash (migliore) e Flash-Lite (limite più alto).
+// I nomi cambiano nel tempo, quindi si leggono dall'elenco dei modelli.
+async function geminiModels(key, refresh) {
+  if (!refresh && settings.geminiModels) return settings.geminiModels;
   const d = await geminiFetch('models?pageSize=200', key);
-  const ok = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+  const names = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map((m) => m.name.replace(/^models\//, ''))
-    .filter((n) => /flash/.test(n) && !/(lite|image|tts|audio|live|thinking|exp|8b)/.test(n));
-  const pick = ok.find((n) => n === 'gemini-flash-latest') ||
-    ok.filter((n) => !/preview/.test(n)).sort((a, b) => parseFloat(b.replace(/[^\d.]/g, '')) - parseFloat(a.replace(/[^\d.]/g, '')))[0] || ok[0];
-  if (!pick) throw new GeminiError('Nessun modello Gemini disponibile per questa chiave.');
-  settings.geminiModel = pick; saveSettings();
-  return pick;
+    .filter((n) => /flash/.test(n) && !/(image|tts|audio|live|thinking|exp|8b|embed)/.test(n));
+  const ver = (n) => parseFloat((n.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+  const best = (arr, alias) => (arr.includes(alias) ? alias : (arr.filter((n) => !/preview/.test(n)).sort((a, b) => ver(b) - ver(a))[0] || arr[0] || null));
+  const m = {
+    flash: best(names.filter((n) => !/lite/.test(n)), 'gemini-flash-latest'),
+    lite: best(names.filter((n) => /lite/.test(n)), 'gemini-flash-lite-latest'),
+  };
+  if (!m.flash && !m.lite) throw new GeminiError('Nessun modello Gemini disponibile per questa chiave.');
+  settings.geminiModels = m; saveSettings();
+  return m;
+}
+
+// Contatore giornaliero (indicativo, sul dispositivo) e stato "esaurito per oggi" di ciascun modello
+function isoDate(d) { return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); }
+function geminiUsage() {
+  const day = isoDate(new Date());
+  const u = store.get('geminiUsage');
+  return u && u.day === day ? u : { day, flash: 0, lite: 0, flashOut: false, liteOut: false };
+}
+function saveUsage(u) { store.set('geminiUsage', u); renderUsage(); }
+function renderUsage() {
+  const el = $('#s-usage'); if (!el) return;
+  const u = geminiUsage();
+  el.textContent = `Richieste Gemini oggi: Flash ${u.flash}${u.flashOut ? ' (esaurito)' : ''} · Flash-Lite ${u.lite}${u.liteOut ? ' (esaurito)' : ''}. Conteggio indicativo, si azzera ogni giorno.`;
+}
+function isDailyQuota(e) { return /PerDay|per day|daily/i.test(e.message + ' ' + JSON.stringify(e.details || [])); }
+
+// Una richiesta a Gemini: prova Flash, se il limite è raggiunto passa da sola a Flash-Lite (entrambi gratuiti)
+async function geminiGenerate(body) {
+  const key = cleanKey(settings.geminiKey);
+  if (!key) { const e = new GeminiError('Chiave mancante'); e.reason = 'NOKEY'; throw e; }
+  let models = await geminiModels(key), refreshed = false, lastErr = null;
+  const u = geminiUsage();
+  const tiers = () => [['flash', models.flash], ['lite', models.lite]].filter(([t, m]) => m && !u[t + 'Out']);
+  for (let list = tiers(), i = 0; i < list.length; i++) {
+    const [tier, model] = list[i];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const d = await geminiFetch(`models/${model}:generateContent`, key, body);
+        u[tier]++; saveUsage(u);
+        return d;
+      } catch (e) {
+        lastErr = e;
+        if (e.status === 404 && !refreshed) { refreshed = true; models = await geminiModels(key, true); list = tiers(); i = -1; break; }
+        if (e.status === 429) { if (isDailyQuota(e)) { u[tier + 'Out'] = true; saveUsage(u); } break; } // passa al modello successivo
+        if (e.status >= 500 && attempt < 2) { await sleep(1500 * (attempt + 1)); continue; }
+        throw e;
+      }
+    }
+  }
+  if (lastErr && !(lastErr.status === 429 && isDailyQuota(lastErr))) throw lastErr;
+  const e = new GeminiError('Limite giornaliero esaurito'); e.status = 429; e.reason = 'DAILY_OUT'; throw e;
+}
+
+// Richiesta con risposta JSON strutturata (testo e/o immagini)
+async function geminiJson({ system, parts, schema, temperature = 0.4 }) {
+  const d = await geminiGenerate({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature },
+  });
+  const text = d.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+  if (!text) throw new GeminiError(d.promptFeedback?.blockReason ? 'richiesta bloccata dai filtri di Gemini, prova a riformularla.' : 'risposta vuota, riprova.');
+  return JSON.parse(text);
+}
+
+// Mostra il messaggio "inserisci la chiave" se manca; restituisce true se c'è
+function requireKey(statusEl) {
+  if (cleanKey(settings.geminiKey)) return true;
+  statusEl.innerHTML = 'Per usare questa funzione inserisci la tua chiave gratuita di Google Gemini nelle <a href="#" class="go-settings">impostazioni ⚙️</a>.';
+  statusEl.querySelector('.go-settings').addEventListener('click', (e) => { e.preventDefault(); openSettings(); });
+  return false;
+}
+
+// Riduce una foto (lato massimo maxSide) e la restituisce in base64 JPEG, per inviarla velocemente
+function imageToBase64(file, maxSide = 1600, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', quality).split(',')[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Immagine non leggibile')); };
+    img.src = url;
+  });
 }
 
 const AI_SCHEMA = {
@@ -653,37 +821,15 @@ Regole:
 - Se la richiesta non riguarda la cucina, proponi comunque una ricetta adatta alla dispensa.`;
 
 async function askRecipe() {
-  const key = cleanKey(settings.geminiKey);
   const status = $('#ai-status');
-  if (!key) {
-    status.innerHTML = 'Per usare questa funzione inserisci la tua chiave gratuita di Google Gemini nelle <a href="#" id="go-settings">impostazioni ⚙️</a>.';
-    $('#go-settings').addEventListener('click', (e) => { e.preventDefault(); openSettings(); });
-    return;
-  }
+  if (!requireKey(status)) return;
   const request = $('#ai-prompt').value.trim();
   const people = +$('#ai-people').value;
   const onlyOwned = $('#ai-only').checked;
   const snapshot = pantry.map((p) => p.id);
   $('#btn-ai').disabled = true; status.textContent = '👨‍🍳 Lo chef sta pensando…';
   try {
-    let model = await geminiModel(key);
-    const body = {
-      systemInstruction: { parts: [{ text: AI_SYSTEM }] },
-      contents: [{ role: 'user', parts: [{ text: buildPrompt(request, people, onlyOwned) }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: AI_SCHEMA, temperature: 0.9 },
-    };
-    let d;
-    for (let attempt = 0; ; attempt++) {
-      try { d = await geminiFetch(`models/${model}:generateContent`, key, body); break; } catch (e) {
-        if (attempt >= 2) throw e;
-        if (e.status === 404) { model = await geminiModel(key, true); continue; }
-        if (e.status === 503 || e.status === 500) { await new Promise((r) => setTimeout(r, 2000)); continue; }
-        throw e;
-      }
-    }
-    const text = d.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-    if (!text) throw new GeminiError(d.promptFeedback?.blockReason ? 'Richiesta bloccata dai filtri di Gemini: prova a riformularla.' : 'Risposta vuota da Gemini, riprova.');
-    const rec = JSON.parse(text);
+    const rec = await geminiJson({ system: AI_SYSTEM, parts: [{ text: buildPrompt(request, people, onlyOwned) }], schema: AI_SCHEMA, temperature: 0.9 });
     if (!Array.isArray(rec.ingredienti) || !Array.isArray(rec.passaggi)) throw new GeminiError('risposta incompleta, riprova.');
     // collega gli ingredienti agli elementi della dispensa (per "L'ho cucinata")
     rec.ingredienti.forEach((x) => {
@@ -709,8 +855,10 @@ function geminiErrorText(e) {
     if (/header|ISO-8859|non ISO/i.test(e.message)) return 'La chiave contiene caratteri non validi: reincollala nelle impostazioni ⚙️.';
     return 'Impossibile contattare Gemini (' + (e.message || e) + '). Se usi un blocco pubblicità o una VPN, prova a disattivarli.';
   }
+  if (e.reason === 'NOKEY') return 'Inserisci la chiave gratuita di Gemini nelle impostazioni ⚙️.';
   if (e.reason === 'API_KEY_INVALID' || e.status === 400 && /key/i.test(e.message)) return 'La chiave Gemini non è valida: controllala nelle impostazioni ⚙️.';
-  if (e.status === 429) return 'Hai raggiunto il limite gratuito di Gemini per ora. Riprova tra qualche minuto (o domani).';
+  if (e.reason === 'DAILY_OUT') return 'Limite gratuito di oggi esaurito su entrambi i modelli. Riprova domani (nessun costo).';
+  if (e.status === 429) return 'Troppe richieste ravvicinate: aspetta un minuto e riprova.';
   if (e.status === 403) return 'Gemini ha rifiutato la richiesta: verifica che la chiave sia attiva su aistudio.google.com.';
   if (e.status >= 500) return 'Gemini è sovraccarico in questo momento, riprova tra poco.';
   return 'Errore Gemini: ' + e.message;
@@ -741,6 +889,7 @@ function openAiRecipe(rec, savedId) {
       <div class="row wrap">
         ${savedId ? `<button class="btn danger" id="ai-unsave">🗑 Elimina dai salvati</button>` : `<button class="btn secondary" id="ai-save">⭐ Salva ricetta</button>`}
         <button class="btn secondary" id="ai-again">🔄 Un'altra</button>
+        ${toBuy ? `<button class="btn secondary" id="ai-shop">🛒 Mancanti in lista</button>` : ''}
       </div>
       <button class="btn primary full" style="margin-top:16px" id="rd-cooked">🍽️ L'ho cucinata: aggiorna la dispensa</button>
     </div>`;
@@ -755,6 +904,7 @@ function openAiRecipe(rec, savedId) {
     closeRecipe(); toast('Ricetta eliminata');
   });
   $('#ai-again').addEventListener('click', () => { closeRecipe(); askRecipe(); });
+  $('#ai-shop')?.addEventListener('click', (e) => shopMissing(e.target, rec.ingredienti.filter((x) => x.stato === 'da_comprare').map((x) => x.nome), rec.titolo));
   $('#rd-cooked').addEventListener('click', () => {
     const used = new Set(rec.ingredienti.map((x) => pantry.find((p) => p.id === x.pid)).filter(Boolean));
     consumeItems(used);
@@ -777,11 +927,238 @@ $('#ai-chips').addEventListener('click', (e) => {
 });
 $('#btn-ai').addEventListener('click', askRecipe);
 
+/* ================= Lista della spesa ================= */
+let shopping = store.get('shopping', []);
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
+const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+// stessa cosa? prima per alimento collegato, altrimenti per nome
+function sameThing(a, b) {
+  if (a.foodId && b.foodId) return a.foodId === b.foodId;
+  const x = norm(a.name), y = norm(b.name);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [s, l] = x.length < y.length ? [x, y] : [y, x];
+  return s.length >= 4 && (' ' + l + ' ').includes(' ' + s); // "uova" ⊂ "uova bio", ma "te" non ⊂ "latte"
+}
+function saveShopping() { store.set('shopping', shopping); renderShopping(); }
+
+// aggiunge nomi alla lista (salta quelli già presenti e non spuntati); restituisce quanti ne ha aggiunti
+function addToShopping(names, from) {
+  let added = 0;
+  for (const raw of names) {
+    const name = String(raw || '').trim(); if (!name) continue;
+    const item = { id: newId(), name, foodId: mapProductToFood({}, name)?.id || null, done: false, from: from || '', added: Date.now() };
+    if (shopping.some((s) => !s.done && sameThing(s, item))) continue;
+    shopping.push(item); added++;
+  }
+  if (added) saveShopping();
+  return added;
+}
+// quando un prodotto entra in dispensa, spunta la voce corrispondente della lista
+function markBought(prod) {
+  const hits = shopping.filter((s) => !s.done && sameThing(s, prod));
+  hits.forEach((s) => { s.done = true; s.doneAt = Date.now(); });
+  if (hits.length) saveShopping();
+  return hits.map((s) => s.name);
+}
+
+function renderShopping() {
+  const todo = shopping.filter((s) => !s.done), done = shopping.filter((s) => s.done);
+  const badge = $('#shop-badge');
+  badge.hidden = !todo.length; badge.textContent = todo.length;
+  const row = (s) => {
+    const f = FOOD_BY_ID[s.foodId];
+    return `<div class="shop-item ${s.done ? 'done' : ''}" data-shop="${s.id}">
+      <span class="box">${s.done ? '✓' : ''}</span>
+      <span>${f ? f.e : '🛒'}</span>
+      <span class="txt"><div class="nm">${esc(s.name)}</div>${s.from ? `<div class="from">${esc(s.from)}</div>` : ''}</span>
+      <button class="x" data-del="${s.id}" aria-label="Elimina">✕</button>
+    </div>`;
+  };
+  $('#shop-list').innerHTML = !shopping.length
+    ? `<div class="empty"><div class="big-emoji">🛒</div><p>La lista è vuota.<br>Aggiungi voci qui sopra o dagli ingredienti mancanti di una ricetta.</p></div>`
+    : (todo.length ? `<div class="group-title">Da comprare (${todo.length})</div>${todo.map(row).join('')}` : '<p class="muted" style="text-align:center">Hai preso tutto! 🎉</p>') +
+      (done.length ? `<div class="group-title">Nel carrello (${done.length})</div>${done.map(row).join('')}` : '');
+  $('#shop-actions').hidden = !shopping.length;
+  $('#shop-to-pantry').hidden = !done.length;
+  $('#shop-clear').hidden = !done.length;
+}
+$('#shop-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const v = $('#shop-input').value.trim(); if (!v) return;
+  // più voci separate da virgola: "latte, uova, pane"
+  const n = addToShopping(v.split(/[,;\n]/), '');
+  $('#shop-input').value = '';
+  if (!n) toast('Già presente nella lista');
+});
+$('#shop-list').addEventListener('click', (e) => {
+  const del = e.target.closest('[data-del]');
+  if (del) { shopping = shopping.filter((s) => s.id !== del.dataset.del); saveShopping(); return; }
+  const it = e.target.closest('[data-shop]'); if (!it) return;
+  const s = shopping.find((x) => x.id === it.dataset.shop);
+  s.done = !s.done; s.doneAt = s.done ? Date.now() : null; saveShopping();
+});
+$('#shop-clear').addEventListener('click', () => { shopping = shopping.filter((s) => !s.done); saveShopping(); });
+$('#shop-share').addEventListener('click', async () => {
+  const todo = shopping.filter((s) => !s.done);
+  if (!todo.length) { toast('Niente da comprare'); return; }
+  const text = '🛒 Lista della spesa\n' + todo.map((s) => '• ' + s.name).join('\n');
+  try {
+    if (navigator.share) await navigator.share({ title: 'Lista della spesa', text });
+    else { await navigator.clipboard.writeText(text); toast('Lista copiata: incollala dove vuoi'); }
+  } catch (err) { if (err?.name !== 'AbortError') toast('Condivisione non riuscita'); }
+});
+$('#shop-to-pantry').addEventListener('click', () => {
+  const done = shopping.filter((s) => s.done);
+  openBulk({
+    title: 'Metti in dispensa', sub: 'I prodotti spuntati nella lista. Controlla e conferma.',
+    rows: done.map((s) => ({ name: s.name, foodId: s.foodId, qty: 1, ref: s.id })),
+    onSaved: (rows) => { const ids = new Set(rows.map((r) => r.ref)); shopping = shopping.filter((s) => !ids.has(s.id)); saveShopping(); },
+  });
+});
+
+/* ================= Conferma di più prodotti ================= */
+let bulkCtx = null;
+const FOOD_OPTIONS = NONE_OPTION + [...new Set(FOODS.map((f) => f.c))].map((c) => `<optgroup label="${c}">${FOODS.filter((f) => f.c === c).sort((a, b) => a.it.localeCompare(b.it)).map((f) => `<option value="${f.id}">${f.e} ${esc(f.it)}</option>`).join('')}</optgroup>`).join('');
+
+function openBulk({ title, sub, rows, onSaved }) {
+  bulkCtx = { rows: rows.map((r) => ({ on: true, ...r, qty: r.qty || 1, exp: r.exp || estimateExp(r.foodId) || '', expTouched: !!r.exp })), onSaved };
+  $('#bulk-title').textContent = title; $('#bulk-sub').textContent = sub || '';
+  $('#bulk-list').innerHTML = bulkCtx.rows.map((r, i) => `
+    <div class="bulk-item" data-i="${i}">
+      <div class="bulk-top"><input type="checkbox" data-f="on" checked aria-label="Includi"><input data-f="name" value="${esc(r.name)}"></div>
+      <div class="bulk-bottom">
+        <select data-f="food" aria-label="Alimento">${FOOD_OPTIONS}</select>
+        <input data-f="qty" type="number" min="1" value="${r.qty}" aria-label="Quantità">
+        <input data-f="exp" type="date" value="${esc(r.exp)}" aria-label="Scadenza">
+      </div>
+      ${r.src ? `<div class="src">Scontrino: ${esc(r.src)}</div>` : ''}
+    </div>`).join('');
+  $('#bulk-list').querySelectorAll('.bulk-item').forEach((el, i) => { el.querySelector('[data-f=food]').value = bulkCtx.rows[i].foodId || ''; });
+  updateBulkCount();
+  $('#bulk').hidden = false; $('#sheet-backdrop').hidden = false;
+}
+function updateBulkCount() {
+  const n = bulkCtx.rows.filter((r) => r.on).length;
+  $('#bulk-save').textContent = n ? `Aggiungi ${n} ${n === 1 ? 'prodotto' : 'prodotti'}` : 'Aggiungi';
+  $('#bulk-save').disabled = !n;
+}
+$('#bulk-list').addEventListener('input', (e) => {
+  const el = e.target.closest('.bulk-item'); if (!el) return;
+  const r = bulkCtx.rows[+el.dataset.i], f = e.target.dataset.f;
+  if (f === 'on') { r.on = e.target.checked; el.classList.toggle('off', !r.on); updateBulkCount(); }
+  else if (f === 'name') r.name = e.target.value;
+  else if (f === 'qty') r.qty = Math.max(1, parseInt(e.target.value, 10) || 1);
+  else if (f === 'exp') { r.exp = e.target.value; r.expTouched = true; }
+  else if (f === 'food') {
+    r.foodId = e.target.value || null;
+    if (!r.expTouched) { r.exp = estimateExp(r.foodId) || ''; el.querySelector('[data-f=exp]').value = r.exp; }
+  }
+});
+$('#bulk-cancel').addEventListener('click', closeSheet);
+$('#bulk-save').addEventListener('click', () => {
+  const rows = bulkCtx.rows.filter((r) => r.on && r.name.trim());
+  const onSaved = bulkCtx.onSaved;
+  let ticked = 0;
+  for (const r of rows) {
+    const item = { id: newId(), name: r.name.trim(), foodId: r.foodId || null, qty: r.qty, exp: r.exp || null, added: Date.now() };
+    pantry.push(item);
+    ticked += markBought(item).length;
+  }
+  savePantry(); onSaved?.(rows); closeSheet();
+  toast(`✅ ${rows.length} ${rows.length === 1 ? 'prodotto aggiunto' : 'prodotti aggiunti'} alla dispensa${ticked ? ` · ${ticked} spuntati dalla lista` : ''}`, 3500);
+});
+
+/* ================= Scontrino (Gemini) ================= */
+let receiptFiles = [];
+function renderReceiptThumbs() {
+  $('#receipt-thumbs').innerHTML = receiptFiles.map((f, i) => `<span class="th"><img src="${f.url}" alt="Foto ${i + 1}"><button data-rm="${i}" aria-label="Rimuovi">✕</button></span>`).join('');
+  $('#btn-receipt-read').disabled = !receiptFiles.length;
+  $('#btn-receipt-read').textContent = receiptFiles.length > 1 ? `Leggi scontrino (${receiptFiles.length} foto)` : 'Leggi scontrino';
+}
+$('#btn-receipt-add').addEventListener('click', () => { if (requireKey($('#receipt-status'))) $('#receipt-file').click(); });
+$('#receipt-file').addEventListener('change', (e) => {
+  for (const file of e.target.files) if (receiptFiles.length < 5) receiptFiles.push({ file, url: URL.createObjectURL(file) });
+  e.target.value = ''; $('#receipt-status').textContent = receiptFiles.length >= 5 ? 'Massimo 5 foto per scontrino.' : '';
+  renderReceiptThumbs();
+});
+$('#receipt-thumbs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-rm]'); if (!b) return;
+  URL.revokeObjectURL(receiptFiles[+b.dataset.rm].url); receiptFiles.splice(+b.dataset.rm, 1); renderReceiptThumbs();
+});
+
+const RECEIPT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    leggibile: { type: 'BOOLEAN' },
+    articoli: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          nome: { type: 'STRING' },
+          riga_scontrino: { type: 'STRING' },
+          quantita: { type: 'INTEGER' },
+          alimento_id: { type: 'STRING', nullable: true },
+        },
+        required: ['nome', 'riga_scontrino', 'quantita'],
+      },
+    },
+  },
+  required: ['leggibile', 'articoli'],
+};
+const RECEIPT_SYSTEM = `Leggi scontrini di supermercati italiani e restituisci SOLO alimenti e bevande acquistati.
+Regole:
+- Escludi prodotti non alimentari (detersivi, igiene, casa, cibo per animali, buste/shopper), sconti, resi, subtotali, totali, pagamenti, IVA, punti e buoni.
+- "nome": il nome per esteso e leggibile in italiano, senza abbreviazioni né codici (es. "MOZZ.FDL 125G" → "Mozzarella fior di latte 125 g").
+- "riga_scontrino": il testo della riga così come è stampato.
+- "quantita": numero di pezzi. "2 x 0,89" → 2. Per i prodotti a peso (es. "0,450 kg") metti 1.
+- Se lo stesso prodotto compare su più righe, unisci le righe sommando le quantità.
+- "alimento_id": l'id più adatto dall'ELENCO ALIMENTI fornito, oppure null se nessuno è adatto.
+- Se le foto sono più parti dello stesso scontrino, non duplicare le righe che si sovrappongono.
+- Se l'immagine non è uno scontrino leggibile, metti leggibile=false e articoli vuoto.`;
+
+$('#btn-receipt-read').addEventListener('click', async () => {
+  const status = $('#receipt-status'), btn = $('#btn-receipt-read');
+  if (!requireKey(status) || !receiptFiles.length) return;
+  btn.disabled = true; status.textContent = '🔎 Leggo lo scontrino… (può volerci qualche secondo)';
+  try {
+    const images = [];
+    for (const r of receiptFiles) images.push({ inlineData: { mimeType: 'image/jpeg', data: await imageToBase64(r.file, 2000, 0.8) } });
+    const list = FOODS.map((f) => `${f.id}: ${f.it}`).join('\n');
+    const res = await geminiJson({
+      system: RECEIPT_SYSTEM,
+      parts: [...images, { text: `ELENCO ALIMENTI (id: nome):\n${list}\n\nEstrai gli articoli alimentari dallo scontrino nelle foto.` }],
+      schema: RECEIPT_SCHEMA, temperature: 0,
+    });
+    const items = (res.articoli || []).filter((a) => a.nome?.trim());
+    if (!res.leggibile || !items.length) {
+      status.textContent = res.leggibile ? 'Non ho trovato alimenti in questo scontrino.' : 'Scontrino non leggibile: rifai la foto dritta, con più luce e senza riflessi.';
+      return;
+    }
+    status.textContent = '';
+    receiptFiles.forEach((r) => URL.revokeObjectURL(r.url)); receiptFiles = []; renderReceiptThumbs();
+    openBulk({
+      title: `🧾 ${items.length} prodotti trovati`,
+      sub: 'Controlla nomi, alimenti, quantità e scadenze (stimate). Togli la spunta a quello che non vuoi aggiungere.',
+      rows: items.map((a) => ({
+        name: a.nome.trim(), qty: Math.max(1, a.quantita || 1), src: a.riga_scontrino,
+        foodId: FOOD_BY_ID[a.alimento_id] ? a.alimento_id : (mapProductToFood({}, a.nome)?.id || null),
+      })),
+    });
+  } catch (err) {
+    status.textContent = geminiErrorText(err);
+  } finally {
+    btn.disabled = !receiptFiles.length;
+  }
+});
+
 /* ================= Impostazioni ================= */
 $('#btn-settings').addEventListener('click', openSettings);
 function openSettings() {
   $('#s-gemini').value = settings.geminiKey || '';
   $('#s-basics').checked = settings.basics; $('#s-email').value = settings.email;
+  renderUsage();
   $('#settings').hidden = false; $('#sheet-backdrop').hidden = false;
 }
 // Toglie spazi e caratteri invisibili che il copia-incolla dal telefono può aggiungere
@@ -799,12 +1176,12 @@ $('#s-close').addEventListener('click', () => {
   const problem = keyProblem(raw);
   if (problem && !confirm(problem + '\n\nSalvarla comunque?')) { $('#s-gemini').focus(); return; }
   const key = cleanKey(raw);
-  if (key !== (settings.geminiKey || '')) { settings.geminiKey = key; settings.geminiModel = null; $('#ai-status').textContent = ''; }
+  if (key !== (settings.geminiKey || '')) { settings.geminiKey = key; settings.geminiModels = null; $('#ai-status').textContent = ''; }
   settings.basics = $('#s-basics').checked; settings.email = $('#s-email').value.trim();
   saveSettings(); quotaHit = false; closeSheet(); lastSearchVersion = -1;
 });
 $('#s-export').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify({ version: 2, pantry, savedRecipes }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ version: 3, pantry, savedRecipes, shopping }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `dispensa-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -817,6 +1194,7 @@ $('#s-import').addEventListener('change', async (e) => {
     if (!confirm(`Sostituire la dispensa attuale con ${d.pantry.length} prodotti dal backup?`)) return;
     pantry = d.pantry.filter((p) => p && p.id && p.name); savePantry();
     if (Array.isArray(d.savedRecipes)) { savedRecipes = d.savedRecipes.filter((s) => s?.rec?.titolo); store.set('savedRecipes', savedRecipes); renderSaved(); }
+    if (Array.isArray(d.shopping)) { shopping = d.shopping.filter((s) => s && s.id && s.name); saveShopping(); }
     toast('Backup importato');
   } catch { toast('File di backup non valido'); }
   e.target.value = '';
@@ -829,3 +1207,4 @@ $('#s-clear').addEventListener('click', () => {
 renderPantry();
 renderFoods();
 renderSaved();
+renderShopping();

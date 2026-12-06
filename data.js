@@ -258,3 +258,42 @@ const EXTRA_IT = {
   'tomato puree': 'Concentrato di pomodoro', 'tomato ketchup': 'Ketchup', 'mayonnaise': 'Maionese', 'worcestershire sauce': 'Salsa Worcestershire', 'sour cream': 'Panna acida', 'creme fraiche': 'Crème fraîche', 'cream cheese': 'Formaggio spalmabile', 'goats cheese': 'Formaggio di capra',
   'puff pastry': 'Pasta sfoglia', 'shortcrust pastry': 'Pasta frolla', 'filo pastry': 'Pasta fillo', 'tofu': 'Tofu', 'quinoa': 'Quinoa', 'oats': 'Avena', 'rolled oats': 'Fiocchi d\'avena', 'raisins': 'Uvetta', 'sultanas': 'Uvetta sultanina',
 };
+
+// Durata tipica in giorni (scadenza stimata quando aggiungi un prodotto): prima la voce specifica, poi la categoria
+const SHELF_BY_CAT = {
+  'Verdura': 7, 'Frutta': 7, 'Frutta secca': 180, 'Carne': 3, 'Salumi': 7, 'Pesce': 2, 'Latticini e uova': 10,
+  'Dispensa': 365, 'Condimenti e spezie': 365, 'Colazione e snack': 120, 'Surgelati': 180, 'Bevande': 270,
+};
+const SHELF_BY_ID = {
+  // latticini
+  latte: 6, panna: 10, yogurt: 21, uova: 28, burro: 45, mozzarella: 5, ricotta: 6, mascarpone: 10, parmigiano: 60, pecorino: 60,
+  formaggio: 21, feta: 21, stracchino: 7, gorgonzola: 14, provola: 21, spalmabile: 21, 'formaggio-capra': 14, brie: 14,
+  'panna-acida': 14, 'latte-vegetale': 180, 'latte-condensato': 365, tofu: 20,
+  // verdura e frutta
+  pomodori: 6, patate: 30, cipolle: 30, aglio: 60, carote: 14, zucchine: 6, melanzane: 6, peperoni: 7, insalata: 4, rucola: 4,
+  spinaci: 4, funghi: 4, broccoli: 5, cavolo: 14, sedano: 10, porri: 10, piselli: 4, fagiolini: 5, cetrioli: 7, zucca: 30,
+  asparagi: 4, mais: 4, basilico: 5, prezzemolo: 6, rosmarino: 10, peperoncino: 14, cavolfiore: 7, finocchi: 7, cavolini: 7,
+  'cavolo-nero': 5, carciofi: 5, scalogno: 30, cipollotti: 7, barbabietole: 10, ravanelli: 7, 'patate-dolci': 21, fave: 4,
+  germogli: 3, 'pomodori-secchi': 365, salvia: 7, menta: 5, timo: 7, zenzero: 21, coriandolo: 5, 'erba-cipollina': 5,
+  limoni: 21, mele: 21, banane: 5, arance: 21, fragole: 3, pere: 7, avocado: 4, lime: 21, 'frutti-bosco': 3, pesche: 5,
+  albicocche: 5, ciliegie: 4, uva: 5, ananas: 5, mango: 6, kiwi: 14, melone: 7, fichi: 3, prugne: 5, pompelmo: 21,
+  melagrana: 30, 'cocco-frutto': 180,
+  // carne, salumi, pesce
+  pollo: 2, manzo: 3, macinato: 2, maiale: 3, salsiccia: 3, agnello: 3, tacchino: 2, vitello: 3, anatra: 3, fegatini: 1,
+  hamburger: 2, pancetta: 21, prosciutto: 7, wurstel: 21, chorizo: 30, salame: 30, mortadella: 7, bresaola: 7, affettati: 5,
+  salmone: 3, tonno: 730, gamberi: 2, merluzzo: 2, cozze: 2, vongole: 2, calamari: 2, acciughe: 365, sgombro: 730,
+  sardine: 730, branzino: 2, trota: 2, baccala: 30, polpo: 2, 'frutti-mare': 180, bastoncini: 180, surimi: 14,
+  // dispensa
+  passata: 540, pelati: 730, ceci: 730, fagioli: 730, lenticchie: 365, olive: 365, capperi: 365, cocco: 540, brodo: 365,
+  farina: 270, pane: 3, 'pane-carre': 10, pangrattato: 180, piadine: 30, 'pizza-base': 7, sfoglia: 10, frolla: 10,
+  gnocchi: 30, 'pasta-ripiena': 20, 'pasta-uovo': 30, lievito: 180, 'legumi-misti': 365, noodles: 365, spaghetti: 730,
+  'pasta-corta': 730, riso: 540, couscous: 365, quinoa: 365, 'orzo-farro': 365, polenta: 365,
+  // condimenti
+  pesto: 90, 'sughi-pronti': 365, maionese: 180, ketchup: 365, senape: 365, concentrato: 365,
+  'vino-bianco': 730, 'vino-rosso': 730, 'olio-evo': 540, 'olio-semi': 365, aceto: 1095, balsamico: 1095,
+  // colazione, snack, surgelati, bevande
+  biscotti: 180, savoiardi: 180, 'fette-biscottate': 180, cereali: 270, avena: 365, merendine: 60, dessert: 14,
+  marmellata: 365, 'crema-spalmabile': 270, 'burro-arachidi': 270, 'snack-dolci': 180, 'snack-salati': 120,
+  gelato: 365, 'pizza-surgelata': 180, 'piatti-pronti': 5, 'patatine-forno': 180, 'verdure-miste': 180,
+  acqua: 365, succhi: 270, bibite: 270, caffe: 365, te: 540, birra: 270, alcolici: 1095, bevande: 270,
+};

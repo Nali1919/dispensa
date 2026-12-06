@@ -27,6 +27,18 @@
     <!-- AGGIUNGI -->
     <section id="view-add" class="view">
       <div class="card">
+        <h2>🧾 Fotografa lo scontrino</h2>
+        <p class="muted">Aggiungi tutta la spesa in un colpo. Se lo scontrino è lungo, fai più foto.</p>
+        <input type="file" id="receipt-file" accept="image/*" multiple hidden>
+        <div id="receipt-thumbs" class="thumbs"></div>
+        <div class="row">
+          <button class="btn secondary" id="btn-receipt-add">📷 Aggiungi foto</button>
+          <button class="btn primary grow" id="btn-receipt-read" disabled>Leggi scontrino</button>
+        </div>
+        <p id="receipt-status" class="muted small"></p>
+      </div>
+
+      <div class="card">
         <h2>Scansiona un prodotto</h2>
         <p class="muted">Inquadra il codice a barre della confezione.</p>
         <div id="reader-wrap" hidden>
@@ -94,6 +106,23 @@
       </div>
       <div id="recipe-list"></div>
     </section>
+
+    <!-- SPESA -->
+    <section id="view-shop" class="view">
+      <div class="card">
+        <h2>🛒 Lista della spesa</h2>
+        <form id="shop-form" class="row">
+          <input id="shop-input" placeholder="Aggiungi (es. carta forno, latte)" autocomplete="off">
+          <button class="btn primary" type="submit">Aggiungi</button>
+        </form>
+      </div>
+      <div id="shop-list"></div>
+      <div class="row wrap" id="shop-actions">
+        <button class="btn secondary" id="shop-share">📤 Condividi</button>
+        <button class="btn secondary" id="shop-to-pantry">🧺 Spuntati in dispensa</button>
+        <button class="btn danger" id="shop-clear">🧹 Togli spuntati</button>
+      </div>
+    </section>
   </main>
 
   <!-- DETTAGLIO RICETTA -->
@@ -125,13 +154,18 @@
         <select id="sf-food"></select>
       </label>
       <div class="row">
-        <label class="grow">Quantità
+        <label style="width:84px">Quantità
           <input id="sf-qty" type="number" min="1" step="1" value="1">
         </label>
         <label class="grow">Scadenza
-          <input id="sf-exp" type="date">
+          <span class="date-row">
+            <input id="sf-exp" type="date">
+            <button type="button" class="btn secondary" id="sf-exp-photo" aria-label="Leggi la data da una foto">📷</button>
+          </span>
         </label>
       </div>
+      <input type="file" id="sf-exp-file" accept="image/*" capture="environment" hidden>
+      <p id="sf-exp-hint" class="muted small"></p>
       <div class="row">
         <button type="button" class="btn danger" id="sf-delete" hidden>Elimina</button>
         <span class="grow"></span>
@@ -141,6 +175,18 @@
     </form>
   </div>
 
+  <!-- CONFERMA DI PIÙ PRODOTTI (scontrino, spuntati della lista) -->
+  <div id="bulk" class="sheet" hidden>
+    <h2 id="bulk-title">Controlla i prodotti</h2>
+    <p id="bulk-sub" class="muted small"></p>
+    <div id="bulk-list"></div>
+    <div class="row">
+      <button type="button" class="btn secondary" id="bulk-cancel">Annulla</button>
+      <span class="grow"></span>
+      <button type="button" class="btn primary" id="bulk-save">Aggiungi</button>
+    </div>
+  </div>
+
   <!-- IMPOSTAZIONI -->
   <div id="settings" class="sheet" hidden>
     <h2>Impostazioni</h2>
@@ -148,6 +194,7 @@
     <label>Chiave API Google Gemini <span class="muted small">(gratuita, per "Chiedi una ricetta": creala su <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Resta salvata solo su questo dispositivo)</span>
       <input id="s-gemini" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
     </label>
+    <p id="s-usage" class="muted small"></p>
     <label>Email per il traduttore MyMemory <span class="muted small">(facoltativa: alza il limite gratuito da 5.000 a 50.000 caratteri al giorno)</span>
       <input id="s-email" type="email" placeholder="nome@esempio.it" autocomplete="email">
     </label>
@@ -166,6 +213,7 @@
     <button class="tab active" data-view="view-pantry"><span>🧺</span>Dispensa</button>
     <button class="tab" data-view="view-add"><span>➕</span>Aggiungi</button>
     <button class="tab" data-view="view-recipes"><span>🍳</span>Ricette</button>
+    <button class="tab" data-view="view-shop"><span>🛒</span>Spesa<i id="shop-badge" class="tab-badge" hidden></i></button>
   </nav>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
