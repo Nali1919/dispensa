@@ -100,7 +100,7 @@ function renderPantry() {
   const row = (p) => {
     const f = FOOD_BY_ID[p.foodId];
     const thumb = p.img ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : (f ? f.e : '📦');
-    const meta = f ? (f.it === p.name ? f.c : esc(f.it)) : '<span style="color:var(--warn)">non collegato alle ricette</span>';
+    const meta = f ? (f.it === p.name ? f.c : esc(f.it)) : '<span style="color:var(--warn)">altro (solo "Chiedi una ricetta")</span>';
     return `<div class="item" data-id="${p.id}">
       <div class="thumb">${thumb}</div>
       <div class="info" data-edit="${p.id}"><div class="name">${esc(p.name)}</div><div class="meta">${meta}${expBadge(p.exp)}</div></div>
@@ -124,11 +124,30 @@ $('#pantry-list').addEventListener('click', (e) => {
 
 /* ================= Sheet aggiungi/modifica ================= */
 let sheetCtx = null;
-(function fillFoodSelect() {
-  const cats = [...new Set(FOODS.map((f) => f.c))];
-  $('#sf-food').innerHTML = `<option value="">— Non usare per le ricette —</option>` +
-    cats.map((c) => `<optgroup label="${c}">${FOODS.filter((f) => f.c === c).sort((a, b) => a.it.localeCompare(b.it)).map((f) => `<option value="${f.id}">${f.e} ${esc(f.it)}</option>`).join('')}</optgroup>`).join('');
-})();
+const NONE_OPTION = `<option value="">— Altro / non in elenco —</option>`;
+function foodMatches(f, q) { return f.it.toLowerCase().includes(q) || f.k.some((k) => k.trim().includes(q) || q.includes(k.trim())); }
+function fillFoodSelect(q = '', keep = '') {
+  q = q.trim().toLowerCase();
+  const list = q ? FOODS.filter((f) => foodMatches(f, q) || f.id === keep) : FOODS;
+  const cats = [...new Set(list.map((f) => f.c))];
+  $('#sf-food').innerHTML = NONE_OPTION +
+    cats.map((c) => `<optgroup label="${c}">${list.filter((f) => f.c === c).sort((a, b) => a.it.localeCompare(b.it)).map((f) => `<option value="${f.id}">${f.e} ${esc(f.it)}</option>`).join('')}</optgroup>`).join('');
+  return list;
+}
+fillFoodSelect();
+let foodTouched = false;
+$('#sf-food-search').addEventListener('input', (e) => {
+  const list = fillFoodSelect(e.target.value);
+  $('#sf-food').value = e.target.value.trim() && list.length ? list[0].id : '';
+  foodTouched = true;
+});
+$('#sf-food').addEventListener('change', () => { foodTouched = true; });
+// mentre scrivi il nome, se non hai scelto tu l'alimento, prova a indovinarlo
+$('#sf-name').addEventListener('input', (e) => {
+  if (foodTouched) return;
+  const f = mapProductToFood({}, e.target.value);
+  $('#sf-food').value = f ? f.id : '';
+});
 
 function openSheet({ item, prefill }) {
   sheetCtx = { item };
@@ -136,7 +155,9 @@ function openSheet({ item, prefill }) {
   $('#sf-title').textContent = item ? 'Modifica prodotto' : 'Aggiungi alla dispensa';
   $('#sf-sub').textContent = d.sub || (d.code ? 'Codice ' + d.code : '');
   $('#sf-name').value = d.name || '';
+  $('#sf-food-search').value = ''; fillFoodSelect();
   $('#sf-food').value = d.foodId || '';
+  foodTouched = !!d.foodId;
   $('#sf-qty').value = d.qty || 1;
   $('#sf-exp').value = d.exp || '';
   const img = $('#sf-img'); if (d.img) { img.src = d.img; img.hidden = false; } else img.hidden = true;
@@ -283,9 +304,15 @@ function validBarcode(code) {
 function mapProductToFood(p, name) {
   const tags = (p.categories_tags || []).filter((t) => t.startsWith('en:')).map((t) => t.slice(3)).reverse();
   for (const tag of tags) { const f = FOODS.find((x) => x.t.includes(tag)); if (f) return f; }
-  const n = ' ' + name.toLowerCase() + ' ';
-  let best = null, bestLen = 0;
-  for (const f of FOODS) for (const k of f.k) if (n.includes(k) && k.length > bestLen) { best = f; bestLen = k.length; }
+  // vince la parola chiave che compare per prima nel nome (in italiano il tipo di prodotto viene prima: "Sugo al basilico");
+  // a parità di posizione, la più lunga ("latte di cocco" batte "latte")
+  const n = ' ' + (name || '').toLowerCase() + ' ';
+  let best = null, bestPos = Infinity, bestLen = 0;
+  for (const f of FOODS) for (const k of f.k) {
+    const pos = n.indexOf(k);
+    if (pos < 0) continue;
+    if (pos < bestPos || (pos === bestPos && k.length > bestLen)) { best = f; bestPos = pos; bestLen = k.length; }
+  }
   return best;
 }
 
