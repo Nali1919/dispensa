@@ -197,7 +197,11 @@ async function startScan() {
   });
   try {
     await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w) => ({ width: Math.min(w * 0.85, 320), height: 140 }) },
-      (code) => { if (!scanning) return; navigator.vibrate?.(80); stopScan(); lookupBarcode(code); }, () => {});
+      (code) => {
+        if (!scanning) return;
+        if (!validBarcode(code)) { $('#scan-status').textContent = 'Lettura non chiara, tieni fermo il telefono…'; return; }
+        navigator.vibrate?.(80); stopScan(); lookupBarcode(code);
+      }, () => {});
     scanning = true;
   } catch (err) {
     $('#scan-status').textContent = 'Impossibile accedere alla fotocamera: ' + (err?.message || err) + '. Puoi digitare il codice qui sotto.';
@@ -218,13 +222,14 @@ $('#form-code').addEventListener('submit', (e) => {
 
 async function lookupBarcode(code) {
   $('#scan-status').textContent = `Cerco il prodotto ${code}…`;
-  const fields = 'product_name,product_name_it,generic_name_it,brands,categories_tags,image_front_small_url,quantity';
-  let product = null;
+  let product;
   try {
-    const d = await cachedJson(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=${fields}`, 30);
-    if (d.status === 1) product = d.product;
+    product = await fetchProduct(code);
   } catch (e) {
-    $('#scan-status').textContent = 'Errore di rete durante la ricerca. Riprova.'; return;
+    $('#scan-status').textContent = e.message === 'busy'
+      ? 'Open Food Facts è sovraccarico in questo momento. Riprova tra qualche secondo.'
+      : navigator.onLine === false ? 'Sei offline: controlla la connessione e riprova.' : 'Errore di rete durante la ricerca. Riprova.';
+    return;
   }
   $('#input-code').value = '';
   if (!product) {
@@ -241,6 +246,38 @@ async function lookupBarcode(code) {
     foodId: food?.id || null, img: product.image_front_small_url || null,
     sub: (product.quantity ? product.quantity + ' · ' : '') + (food ? 'Riconosciuto come: ' + food.it : 'Alimento non riconosciuto: sceglilo tu'),
   } });
+}
+
+// Restituisce il prodotto, null se non esiste nel database, oppure lancia un errore ('busy' o di rete).
+// Open Food Facts risponde 404 quando il prodotto non c'è: non è un errore di rete.
+async function fetchProduct(code) {
+  const key = 'off:' + code;
+  const hit = store.get(key);
+  if (hit && Date.now() - hit.t < 30 * 864e5) return hit.p;
+  const fields = 'product_name,product_name_it,generic_name_it,brands,categories_tags,image_front_small_url,quantity';
+  const url = `https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=${fields}`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
+    let r;
+    try { r = await fetch(url); } catch (e) { if (attempt === 2) throw e; continue; }
+    if (r.status === 404) return null;
+    if (r.status === 429 || r.status >= 500) { if (attempt === 2) throw new Error('busy'); continue; }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (d.status !== 1 || !d.product) return null;
+    store.set(key, { t: Date.now(), p: d.product }); // in cache solo i prodotti trovati
+    return d.product;
+  }
+}
+
+// Verifica la cifra di controllo di EAN-8, UPC-A (12) ed EAN-13: scarta le letture sbagliate dello scanner
+function validBarcode(code) {
+  if (!/^(\d{8}|\d{12}|\d{13})$/.test(code)) return false;
+  if (code.length === 8) return true; // 8 cifre può essere EAN-8 o UPC-E (checksum diverso): accetta
+  const digits = code.split('').map(Number);
+  const check = digits.pop();
+  const sum = digits.reverse().reduce((s, d, i) => s + d * (i % 2 === 0 ? 3 : 1), 0);
+  return (10 - (sum % 10)) % 10 === check;
 }
 
 function mapProductToFood(p, name) {
