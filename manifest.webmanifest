@@ -1,0 +1,13 @@
+{
+  "name": "Dispensa Smart",
+  "short_name": "Dispensa",
+  "description": "Scansiona la spesa, gestisci la dispensa e trova ricette.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f4ef",
+  "theme_color": "#2f7d4f",
+  "lang": "it",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

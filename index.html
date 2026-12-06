@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dispensa Smart</title>
+  <meta name="theme-color" content="#2f7d4f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Dispensa">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>🥕 Dispensa Smart</h1>
+    <button class="icon-btn" id="btn-settings" aria-label="Impostazioni">⚙️</button>
+  </header>
+
+  <main>
+    <!-- DISPENSA -->
+    <section id="view-pantry" class="view active">
+      <div id="pantry-summary" class="summary"></div>
+      <div id="pantry-list"></div>
+    </section>
+
+    <!-- AGGIUNGI -->
+    <section id="view-add" class="view">
+      <div class="card">
+        <h2>Scansiona un prodotto</h2>
+        <p class="muted">Inquadra il codice a barre della confezione.</p>
+        <div id="reader-wrap" hidden>
+          <div id="reader"></div>
+          <button class="btn secondary full" id="btn-stop-scan">Chiudi fotocamera</button>
+        </div>
+        <button class="btn primary full big" id="btn-scan">📷 Apri scanner</button>
+        <form id="form-code" class="row">
+          <input id="input-code" inputmode="numeric" pattern="[0-9]*" placeholder="…oppure digita il codice" autocomplete="off">
+          <button class="btn secondary" type="submit">Cerca</button>
+        </form>
+        <p id="scan-status" class="muted small"></p>
+      </div>
+
+      <div class="card">
+        <h2>Prodotti sfusi</h2>
+        <p class="muted">Frutta, verdura, carne e pesce al banco: tocca per aggiungere.</p>
+        <input id="food-search" type="search" placeholder="Cerca alimento…" autocomplete="off">
+        <div id="food-cats" class="chips"></div>
+        <div id="food-grid" class="food-grid"></div>
+      </div>
+    </section>
+
+    <!-- RICETTE -->
+    <section id="view-recipes" class="view">
+      <div class="card">
+        <div class="filters">
+          <label class="check"><input type="checkbox" id="f-italian"> Solo cucina italiana</label>
+          <label class="check">Mancanti max
+            <select id="f-missing">
+              <option value="99">qualsiasi</option>
+              <option value="2">2</option>
+              <option value="4" selected>4</option>
+              <option value="6">6</option>
+            </select>
+          </label>
+        </div>
+        <button class="btn primary full" id="btn-find">🔎 Trova ricette con la mia dispensa</button>
+        <p id="recipe-status" class="muted small"></p>
+      </div>
+      <div id="recipe-list"></div>
+    </section>
+  </main>
+
+  <!-- DETTAGLIO RICETTA -->
+  <section id="recipe-detail" class="overlay" hidden>
+    <header class="topbar">
+      <button class="icon-btn" id="btn-back" aria-label="Indietro">←</button>
+      <h1 id="rd-title-bar">Ricetta</h1>
+      <span></span>
+    </header>
+    <div class="overlay-body" id="rd-body"></div>
+  </section>
+
+  <!-- SHEET AGGIUNTA/MODIFICA -->
+  <div id="sheet-backdrop" class="backdrop" hidden></div>
+  <div id="sheet" class="sheet" hidden>
+    <form id="item-form">
+      <div class="sheet-head">
+        <img id="sf-img" alt="" hidden>
+        <div>
+          <h2 id="sf-title">Aggiungi</h2>
+          <p id="sf-sub" class="muted small"></p>
+        </div>
+      </div>
+      <label>Nome
+        <input id="sf-name" required autocomplete="off">
+      </label>
+      <label>Che alimento è? <span class="muted small">(serve per trovare le ricette)</span>
+        <select id="sf-food"></select>
+      </label>
+      <div class="row">
+        <label class="grow">Quantità
+          <input id="sf-qty" type="number" min="1" step="1" value="1">
+        </label>
+        <label class="grow">Scadenza
+          <input id="sf-exp" type="date">
+        </label>
+      </div>
+      <div class="row">
+        <button type="button" class="btn danger" id="sf-delete" hidden>Elimina</button>
+        <span class="grow"></span>
+        <button type="button" class="btn secondary" id="sf-cancel">Annulla</button>
+        <button type="submit" class="btn primary" id="sf-save">Aggiungi</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- IMPOSTAZIONI -->
+  <div id="settings" class="sheet" hidden>
+    <h2>Impostazioni</h2>
+    <label class="check"><input type="checkbox" id="s-basics"> Considera sempre disponibili sale, pepe, olio e acqua</label>
+    <label>Email per il traduttore MyMemory <span class="muted small">(facoltativa: alza il limite gratuito da 5.000 a 50.000 caratteri al giorno)</span>
+      <input id="s-email" type="email" placeholder="nome@esempio.it" autocomplete="email">
+    </label>
+    <div class="row wrap">
+      <button class="btn secondary" id="s-export">⬇️ Esporta backup</button>
+      <label class="btn secondary">⬆️ Importa backup<input type="file" id="s-import" accept="application/json" hidden></label>
+      <button class="btn danger" id="s-clear">Svuota dispensa</button>
+    </div>
+    <p class="muted small">Dati prodotti: Open Food Facts · Ricette: TheMealDB · Traduzioni: MyMemory. La dispensa è salvata solo su questo dispositivo.</p>
+    <button class="btn primary full" id="s-close">Chiudi</button>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <nav class="tabbar">
+    <button class="tab active" data-view="view-pantry"><span>🧺</span>Dispensa</button>
+    <button class="tab" data-view="view-add"><span>➕</span>Aggiungi</button>
+    <button class="tab" data-view="view-recipes"><span>🍳</span>Ricette</button>
+  </nav>
+
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
