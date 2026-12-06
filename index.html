@@ -119,9 +119,10 @@
     <section id="view-recipes" class="view">
       <div class="card">
         <h2>✨ Chiedi una ricetta</h2>
-        <p class="muted">Scrivi cosa ti va: l'app inventa una ricetta con quello che hai in dispensa.</p>
-        <textarea id="ai-prompt" rows="2" placeholder="Es. una cena veloce senza forno"></textarea>
+        <p class="muted">Chiedi "cosa posso fare stasera?": lo chef ti propone qualche idea con quello che hai, poi scegli o gli chiedi altro. Se nomini un piatto preciso, ti dà subito la ricetta.</p>
+        <textarea id="ai-prompt" rows="2" placeholder="Es. cosa posso fare stasera? · carbonara per 2"></textarea>
         <div class="chips" id="ai-chips">
+          <button class="chip" data-p="Cosa posso fare stasera con quello che ho?">🌙 Stasera?</button>
           <button class="chip" data-p="Usa soprattutto i prodotti che stanno per scadere">⏰ Svuota-scadenze</button>
           <button class="chip" data-p="Una cena veloce, pronta in meno di 20 minuti">⚡ Veloce</button>
           <button class="chip" data-p="Un primo piatto della tradizione italiana">🍝 Primo italiano</button>
@@ -135,8 +136,9 @@
           </label>
           <label class="check"><input type="checkbox" id="ai-only"> Solo ciò che ho</label>
         </div>
-        <button class="btn primary full" id="btn-ai" style="margin-top:12px">✨ Crea ricetta</button>
+        <button class="btn primary full" id="btn-ai" style="margin-top:12px">✨ Chiedi allo chef</button>
         <p id="ai-status" class="muted small"></p>
+        <div id="ai-ideas"></div>
         <div id="ai-saved"></div>
       </div>
 
@@ -251,6 +253,8 @@
     <label>Chiave API Google Gemini <span class="muted small">(gratuita, per "Chiedi una ricetta": creala su <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Resta salvata solo su questo dispositivo)</span>
       <input id="s-gemini" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
     </label>
+    <button type="button" class="btn secondary" id="s-test">🔌 Prova la chiave</button>
+    <div id="s-test-out" class="muted small" style="margin-top:6px;word-break:break-word"></div>
     <p id="s-usage" class="muted small"></p>
     <label>Email per il traduttore MyMemory <span class="muted small">(facoltativa: alza il limite gratuito da 5.000 a 50.000 caratteri al giorno)</span>
       <input id="s-email" type="email" placeholder="nome@esempio.it" autocomplete="email">

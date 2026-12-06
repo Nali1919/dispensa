@@ -669,7 +669,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // I nomi cambiano nel tempo, quindi si leggono dall'elenco dei modelli.
 async function geminiModels(key, refresh) {
   if (!refresh && settings.geminiModels) return settings.geminiModels;
-  const d = await geminiFetch('models?pageSize=200', key);
+  let d;
+  try { d = await geminiFetch('models?pageSize=200', key); } catch (e) {
+    // se l'elenco non è leggibile ma la chiave è buona, si usano i nomi "sempre aggiornati" di Google
+    if (isKeyError(e) || e.status === 403 || e.status === 429 || !e.status) throw e;
+    return { flash: 'gemini-flash-latest', lite: 'gemini-flash-lite-latest' };
+  }
   const names = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map((m) => m.name.replace(/^models\//, ''))
     .filter((n) => /flash/.test(n) && !/(image|tts|audio|live|thinking|exp|8b|embed)/.test(n));
@@ -697,6 +702,7 @@ function renderUsage() {
   const u = geminiUsage();
   el.textContent = `Richieste Gemini oggi: Flash ${u.flash}${u.flashOut ? ' (esaurito)' : ''} · Flash-Lite ${u.lite}${u.liteOut ? ' (esaurito)' : ''}. Conteggio indicativo, si azzera ogni giorno.`;
 }
+function isKeyError(e) { return e.reason === 'API_KEY_INVALID' || /API key (not valid|expired|invalid)/i.test(e.message || ''); }
 function isDailyQuota(e) { return /PerDay|per day|daily/i.test(e.message + ' ' + JSON.stringify(e.details || [])); }
 
 // Una richiesta a Gemini: prova Flash, se il limite è raggiunto passa da sola a Flash-Lite (entrambi gratuiti)
@@ -718,6 +724,8 @@ async function geminiGenerate(body) {
         if (e.status === 404 && !refreshed) { refreshed = true; models = await geminiModels(key, true); list = tiers(); i = -1; break; }
         if (e.status === 429) { if (isDailyQuota(e)) { u[tier + 'Out'] = true; saveUsage(u); } break; } // passa al modello successivo
         if (e.status >= 500 && attempt < 2) { await sleep(1500 * (attempt + 1)); continue; }
+        // un modello che rifiuta la richiesta (non la chiave) non deve bloccare: si prova l'altro
+        if ([400, 401, 403].includes(e.status) && !isKeyError(e) && i < list.length - 1) break;
         throw e;
       }
     }
@@ -821,31 +829,163 @@ Regole:
 - "consiglio": un suggerimento breve (variante, conservazione o abbinamento).
 - Se la richiesta non riguarda la cucina, proponi comunque una ricetta adatta alla dispensa.`;
 
-async function askRecipe() {
+// collega gli ingredienti agli elementi della dispensa (per "L'ho cucinata")
+function linkIngredients(rec, snapshot) {
+  if (!Array.isArray(rec?.ingredienti) || !Array.isArray(rec?.passaggi)) throw new GeminiError('risposta incompleta, riprova.');
+  rec.ingredienti.forEach((x) => {
+    const id = Number.isInteger(x.rif_dispensa) ? snapshot[x.rif_dispensa] : null;
+    x.pid = id && pantry.some((p) => p.id === id) ? id : null;
+    if (x.stato === 'dispensa' && !x.pid) x.stato = 'da_comprare';
+    delete x.rif_dispensa;
+  });
+  rec.creata = Date.now();
+  return rec;
+}
+
+/* ---- Conversazione con lo chef: prima idee brevi, poi la ricetta di quella scelta ---- */
+const IDEAS_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    modo: { type: 'STRING', enum: ['idee', 'ricetta'] },
+    messaggio: { type: 'STRING', nullable: true },
+    idee: {
+      type: 'ARRAY', nullable: true,
+      items: {
+        type: 'OBJECT',
+        properties: {
+          titolo: { type: 'STRING' },
+          descrizione: { type: 'STRING' },
+          tempo_minuti: { type: 'INTEGER' },
+          difficolta: { type: 'STRING', enum: ['facile', 'media', 'difficile'] },
+          da_comprare: { type: 'ARRAY', items: { type: 'STRING' } },
+          usa_in_scadenza: { type: 'ARRAY', items: { type: 'STRING' } },
+        },
+        required: ['titolo', 'descrizione', 'tempo_minuti', 'difficolta', 'da_comprare'],
+      },
+    },
+    ricetta: { ...AI_SCHEMA, nullable: true },
+  },
+  required: ['modo'],
+};
+const IDEAS_SYSTEM = `${AI_SYSTEM}
+Stai conversando con l'utente per decidere cosa cucinare.
+- Se la richiesta è generica ("cosa posso fare stasera", "un'idea per cena", "qualcosa di leggero"), rispondi con modo "idee": 4 proposte DIVERSE tra loro (per tipo di piatto, tempo, ingrediente principale), ciascuna con titolo, una riga di descrizione invitante, tempo, difficoltà, "da_comprare" (nomi degli ingredienti che mancano, vuoto se ha tutto) e "usa_in_scadenza" (nomi dei prodotti in scadenza che usa). Metti prima le idee che usano ciò che scade prima e richiedono meno acquisti. "messaggio": una frase breve e amichevole.
+- Se l'utente nomina un piatto preciso o chiede esplicitamente la ricetta completa, rispondi con modo "ricetta" e compila "ricetta".
+- Se l'utente scarta le idee o chiede di cambiare ("più leggero", "senza forno", "più veloce", "altro"), proponi 4 idee NUOVE che rispettano la nuova richiesta e non ripetere quelle già proposte.`;
+
+let chat = null; // { history: [...contents], ideas: [...], snapshot, people, onlyOwned }
+
+function chatOptions() { return { people: +$('#ai-people').value, onlyOwned: $('#ai-only').checked }; }
+function chatTurnText(text, first) {
+  const { people, onlyOwned } = chatOptions();
+  return first ? buildPrompt(text, people, onlyOwned) : `${text}\n(Persone: ${people}. ${onlyOwned ? 'Solo ingredienti della dispensa.' : 'Al massimo 3 ingredienti da comprare.'})`;
+}
+
+async function askRecipe(followUp) {
   const status = $('#ai-status');
   if (!requireKey(status)) return;
-  const request = $('#ai-prompt').value.trim();
-  const people = +$('#ai-people').value;
-  const onlyOwned = $('#ai-only').checked;
-  const snapshot = pantry.map((p) => p.id);
-  $('#btn-ai').disabled = true; status.textContent = '👨‍🍳 Lo chef sta pensando…';
+  const input = followUp ? $('#ai-refine') : $('#ai-prompt');
+  const text = input.value.trim() || (followUp ? 'Proponimi altre idee diverse.' : 'Cosa posso fare stasera con quello che ho?');
+  if (!followUp || !chat) chat = { history: [], ideas: [], snapshot: pantry.map((p) => p.id) };
+  chat.history.push({ role: 'user', parts: [{ text: chatTurnText(text, chat.history.length === 0) }] });
+  setChefBusy(true, followUp ? '👨‍🍳 Ci ripenso…' : '👨‍🍳 Lo chef sta pensando…');
   try {
-    const rec = await geminiJson({ system: AI_SYSTEM, parts: [{ text: buildPrompt(request, people, onlyOwned) }], schema: AI_SCHEMA, temperature: 0.9 });
-    if (!Array.isArray(rec.ingredienti) || !Array.isArray(rec.passaggi)) throw new GeminiError('risposta incompleta, riprova.');
-    // collega gli ingredienti agli elementi della dispensa (per "L'ho cucinata")
-    rec.ingredienti.forEach((x) => {
-      const id = Number.isInteger(x.rif_dispensa) ? snapshot[x.rif_dispensa] : null;
-      x.pid = id && pantry.some((p) => p.id === id) ? id : null;
-      if (x.stato === 'dispensa' && !x.pid) x.stato = 'da_comprare';
-      delete x.rif_dispensa;
+    const d = await geminiGenerate({
+      systemInstruction: { parts: [{ text: IDEAS_SYSTEM }] },
+      contents: chat.history,
+      generationConfig: { responseMimeType: 'application/json', responseSchema: IDEAS_SCHEMA, temperature: 0.9 },
     });
-    rec.richiesta = request; rec.creata = Date.now();
-    status.textContent = '';
-    openAiRecipe(rec);
+    const raw = d.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+    if (!raw) throw new GeminiError(d.promptFeedback?.blockReason ? 'richiesta bloccata dai filtri di Gemini, prova a riformularla.' : 'risposta vuota, riprova.');
+    const res = JSON.parse(raw);
+    chat.history.push({ role: 'model', parts: [{ text: raw }] });
+    chefStatus('');
+    if (followUp) input.value = '';
+    if (res.modo === 'ricetta' && res.ricetta) {
+      const rec = linkIngredients(res.ricetta, chat.snapshot);
+      rec.richiesta = text;
+      if (!chat.ideas.length) chat = null; // richiesta diretta: nessuna conversazione da mostrare
+      renderIdeas(); openAiRecipe(rec);
+      return;
+    }
+    if (!res.idee?.length) throw new GeminiError('nessuna idea ricevuta, riprova.');
+    chat.ideas = res.idee; chat.message = res.messaggio || '';
+    chat.round = (chat.round || 0) + 1;
+    renderIdeas();
+    $('#ai-ideas').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (e) {
-    status.textContent = geminiErrorText(e);
+    chat.history.pop(); // la domanda senza risposta non resta nella conversazione
+    if (!chat.history.length) chat = null;
+    chefStatus(geminiErrorText(e));
   } finally {
-    $('#btn-ai').disabled = false;
+    setChefBusy(false);
+  }
+}
+function chefStatus(text) { $('#ai-status').textContent = text; const r = $('#ai-refine-status'); if (r) r.textContent = text; }
+function setChefBusy(busy, msg) {
+  ['#btn-ai', '#ai-refine-btn'].forEach((s) => { const b = $(s); if (b) b.disabled = busy; });
+  document.querySelectorAll('[data-idea]').forEach((b) => { b.disabled = busy; });
+  if (busy) chefStatus(msg);
+}
+function renderIdeas() {
+  const el = $('#ai-ideas');
+  if (!chat?.ideas?.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `
+    <div class="group-title" style="margin-top:4px">💡 Idee per te${chat.round > 1 ? ` · giro ${chat.round}` : ''}</div>
+    ${chat.message ? `<p class="muted small" style="margin:0 2px 8px">${esc(chat.message)}</p>` : ''}
+    ${chat.ideas.map((x, i) => `
+      <button class="idea" data-idea="${i}">
+        <span class="idea-t">${esc(x.titolo)}</span>
+        <span class="idea-d">${esc(x.descrizione)}</span>
+        <span class="tags">
+          <span class="badge ok">⏱ ${esc(x.tempo_minuti)} min</span>
+          <span class="badge ok">${esc(x.difficolta)}</span>
+          <span class="badge ${x.da_comprare?.length ? 'warn' : 'ok'}">${x.da_comprare?.length ? '🛒 manca: ' + esc(x.da_comprare.join(', ')) : '✅ hai tutto'}</span>
+          ${x.usa_in_scadenza?.length ? `<span class="badge bad">⏰ usa ${esc(x.usa_in_scadenza.join(', '))}</span>` : ''}
+        </span>
+        <span class="idea-go">Ricetta ›</span>
+      </button>`).join('')}
+    <form id="ai-refine-form" class="refine" autocomplete="off">
+      <label class="small muted" for="ai-refine">Non ti convince? Dimmi cosa vorresti</label>
+      <div class="row">
+        <input id="ai-refine" class="grow" placeholder="Es. più leggero, senza forno, in 15 minuti">
+        <button class="btn primary" id="ai-refine-btn">Chiedi</button>
+      </div>
+      <div class="chips" style="margin-top:6px">
+        ${['Più leggero', 'Più veloce', 'Senza forno', 'Più sostanzioso', 'Altre idee'].map((c) => `<button type="button" class="chip" data-refine="${c}">${c}</button>`).join('')}
+      </div>
+      <p id="ai-refine-status" class="muted small"></p>
+      <button type="button" class="btn secondary full" id="ai-reset">↺ Ricomincia da capo</button>
+    </form>`;
+}
+$('#ai-ideas').addEventListener('click', async (e) => {
+  const chip = e.target.closest('[data-refine]');
+  if (chip) { $('#ai-refine').value = chip.dataset.refine; askRecipe(true); return; }
+  if (e.target.closest('#ai-reset')) { chat = null; renderIdeas(); $('#ai-prompt').focus(); return; }
+  const b = e.target.closest('[data-idea]'); if (!b) return;
+  openIdea(chat.ideas[+b.dataset.idea], b);
+});
+$('#ai-ideas').addEventListener('submit', (e) => { e.preventDefault(); askRecipe(true); });
+
+// Ricetta completa dell'idea scelta (ricordata, così riaprirla non costa un'altra richiesta)
+async function openIdea(idea, btn) {
+  if (idea.rec) { openAiRecipe(idea.rec); return; }
+  const { people, onlyOwned } = chatOptions();
+  const wishes = chat.history.filter((h) => h.role === 'user').slice(1).map((h) => h.parts[0].text.split('\n(')[0]);
+  const request = `Ricetta completa di "${idea.titolo}": ${idea.descrizione}${wishes.length ? `\nTieni conto di queste richieste: ${wishes.join('; ')}.` : ''}`;
+  setChefBusy(true, `👨‍🍳 Preparo la ricetta di ${idea.titolo}…`);
+  btn.querySelector('.idea-go').textContent = '…';
+  try {
+    const rec = linkIngredients(await geminiJson({ system: AI_SYSTEM, parts: [{ text: buildPrompt(request, people, onlyOwned) }], schema: AI_SCHEMA, temperature: 0.6 }), chat.snapshot);
+    rec.richiesta = idea.titolo;
+    idea.rec = rec;
+    chefStatus('');
+    openAiRecipe(rec);
+  } catch (err) {
+    chefStatus(geminiErrorText(err));
+  } finally {
+    setChefBusy(false);
+    btn.querySelector('.idea-go').textContent = 'Ricetta ›';
   }
 }
 
@@ -857,7 +997,7 @@ function geminiErrorText(e) {
     return 'Impossibile contattare Gemini (' + (e.message || e) + '). Se usi un blocco pubblicità o una VPN, prova a disattivarli.';
   }
   if (e.reason === 'NOKEY') return 'Inserisci la chiave gratuita di Gemini nelle impostazioni ⚙️.';
-  if (e.reason === 'API_KEY_INVALID' || e.status === 400 && /key/i.test(e.message)) return 'La chiave Gemini non è valida: controllala nelle impostazioni ⚙️.';
+  if (isKeyError(e)) return `La chiave Gemini non è accettata da Google (${e.message}). Apri le impostazioni ⚙️ e usa "Prova la chiave".`;
   if (e.reason === 'DAILY_OUT') return 'Limite gratuito di oggi esaurito su entrambi i modelli. Riprova domani (nessun costo).';
   if (e.status === 429) return 'Troppe richieste ravvicinate: aspetta un minuto e riprova.';
   if (e.status === 403) return 'Gemini ha rifiutato la richiesta: verifica che la chiave sia attiva su aistudio.google.com.';
@@ -889,7 +1029,7 @@ function openAiRecipe(rec, savedId) {
       <p class="muted small">Ricetta creata dall'intelligenza artificiale: controlla dosi e cotture con buon senso.</p>
       <div class="row wrap">
         ${savedId ? `<button class="btn danger" id="ai-unsave">🗑 Elimina dai salvati</button>` : `<button class="btn secondary" id="ai-save">⭐ Salva ricetta</button>`}
-        <button class="btn secondary" id="ai-again">🔄 Un'altra</button>
+        ${savedId ? '' : `<button class="btn secondary" id="ai-again">${chat?.ideas?.length ? '💡 Torna alle idee' : '🔄 Un\'altra'}</button>`}
         ${toBuy ? `<button class="btn secondary" id="ai-shop">🛒 Mancanti in lista</button>` : ''}
       </div>
       <button class="btn primary full" style="margin-top:16px" id="rd-cooked">🍽️ L'ho cucinata: aggiorna la dispensa</button>
@@ -904,7 +1044,11 @@ function openAiRecipe(rec, savedId) {
     savedRecipes = savedRecipes.filter((s) => s.id !== savedId); store.set('savedRecipes', savedRecipes); renderSaved();
     closeRecipe(); toast('Ricetta eliminata');
   });
-  $('#ai-again').addEventListener('click', () => { closeRecipe(); askRecipe(); });
+  $('#ai-again')?.addEventListener('click', () => {
+    closeRecipe();
+    if (chat?.ideas?.length) $('#ai-ideas').scrollIntoView({ block: 'start' });
+    else askRecipe();
+  });
   $('#ai-shop')?.addEventListener('click', (e) => shopMissing(e.target, rec.ingredienti.filter((x) => x.stato === 'da_comprare').map((x) => x.nome), rec.titolo));
   $('#rd-cooked').addEventListener('click', () => {
     const used = new Set(rec.ingredienti.map((x) => pantry.find((p) => p.id === x.pid)).filter(Boolean));
@@ -926,7 +1070,7 @@ $('#ai-chips').addEventListener('click', (e) => {
   const c = e.target.closest('[data-p]'); if (!c) return;
   $('#ai-prompt').value = c.dataset.p;
 });
-$('#btn-ai').addEventListener('click', askRecipe);
+$('#btn-ai').addEventListener('click', () => askRecipe());
 
 /* ================= Lista della spesa ================= */
 let shopping = store.get('shopping', []);
@@ -1170,15 +1314,44 @@ function openSettings() {
   $('#settings').hidden = false; $('#sheet-backdrop').hidden = false;
 }
 // Toglie spazi e caratteri invisibili che il copia-incolla dal telefono può aggiungere
-function cleanKey(k) { return (k || '').replace(/[^A-Za-z0-9_-]/g, ''); }
+// (il punto resta: alcune chiavi nuove di Google lo contengono, es. "AQ.…")
+function cleanKey(k) { return (k || '').replace(/[^A-Za-z0-9_.-]/g, ''); }
 function keyProblem(raw) {
   if (!raw.trim()) return '';
-  if (/[…]|\.\.\./.test(raw)) return 'La chiave contiene dei puntini: hai copiato la versione abbreviata. Su AI Studio apri la chiave e usa il pulsante "Copia".';
+  if (/[…]|\.\.\./.test(raw)) return 'La chiave contiene dei puntini di sospensione: hai copiato la versione abbreviata. Su AI Studio apri la chiave e usa il pulsante "Copia".';
   const k = cleanKey(raw);
-  if (!k.startsWith('AIza')) return 'La chiave deve iniziare con "AIza". Controlla di aver copiato quella giusta.';
-  if (k.length !== 39) return `La chiave sembra incompleta (${k.length} caratteri invece di 39). Ricopiala con il pulsante "Copia" di AI Studio.`;
+  if (k.startsWith('AIza') && k.length !== 39) return `La chiave sembra incompleta (${k.length} caratteri invece di 39). Ricopiala con il pulsante "Copia" di AI Studio.`;
+  if (!k.startsWith('AIza') && k.length < 30) return 'La chiave sembra troppo corta. Ricopiala con il pulsante "Copia" di AI Studio.';
   return '';
 }
+// Prova la chiave scritta nel campo: elenco modelli + una richiesta minima, e mostra l'esito preciso
+$('#s-test').addEventListener('click', async () => {
+  const out = $('#s-test-out'), key = cleanKey($('#s-gemini').value);
+  if (!key) { out.textContent = 'Incolla prima la chiave qui sopra.'; return; }
+  const btn = $('#s-test'); btn.disabled = true;
+  const lines = [];
+  const show = () => { out.innerHTML = lines.map((l) => `<div>${l}</div>`).join(''); };
+  const why = (e) => esc(`${e.status || ''} ${e.reason || ''} – ${e.message || e}`.trim());
+  lines.push(`Chiave letta: ${esc(key.slice(0, 4))}…${esc(key.slice(-3))} (${key.length} caratteri)`); show();
+  try {
+    if (key !== settings.geminiKey) settings.geminiModels = null;
+    const m = await geminiModels(key, true);
+    lines.push(`✅ Chiave accettata da Google. Modelli: ${esc(m.flash || '—')} / ${esc(m.lite || '—')}`); show();
+    let ok = false;
+    for (const model of [m.flash, m.lite].filter(Boolean)) {
+      try {
+        await geminiFetch(`models/${model}:generateContent`, key, { contents: [{ role: 'user', parts: [{ text: 'Rispondi solo: OK' }] }], generationConfig: { maxOutputTokens: 5 } });
+        lines.push(`✅ ${esc(model)} risponde.`); ok = true; break;
+      } catch (e) { lines.push(`⚠️ ${esc(model)}: ${why(e)}`); show(); }
+    }
+    lines.push(ok ? '<b>Tutto a posto: chiudi con "Fatto" per salvarla.</b>' : '<b>La chiave va, ma i modelli non rispondono: riprova più tardi.</b>');
+  } catch (e) {
+    lines.push(`❌ Google rifiuta la chiave: ${why(e)}`);
+    if (e.reason === 'API_KEY_INVALID' || /API key not valid|expired/i.test(e.message)) lines.push('<b>Crea una chiave nuova su aistudio.google.com/apikey, copiala con il pulsante "Copia" e incollala qui.</b>');
+    else if (e.status === 403) lines.push('<b>La chiave esiste ma non è abilitata per Gemini: creala da aistudio.google.com/apikey (non dalla console Google Cloud).</b>');
+  }
+  show(); btn.disabled = false;
+});
 $('#s-close').addEventListener('click', () => {
   const raw = $('#s-gemini').value;
   const problem = keyProblem(raw);

@@ -288,3 +288,16 @@ label.check select { width: auto; margin: 0; padding: 6px 8px; }
 .summary.money .stat { padding: 8px 10px; }
 .summary.money .stat b { font-size: clamp(.95rem, 4.2vw, 1.25rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .summary.money .stat small { font-size: .78rem; }
+
+/* Idee dello chef */
+.idea { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; text-align: left; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 8px; cursor: pointer; position: relative; }
+.idea:active { transform: scale(.99); }
+.idea:disabled { opacity: .6; }
+.idea-t { font-weight: 700; font-size: 1.02rem; padding-right: 70px; }
+.idea-d { color: var(--muted); font-size: .9rem; }
+.idea .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.idea .badge { margin-left: 0; }
+.idea-go { position: absolute; top: 12px; right: 14px; color: var(--primary); font-weight: 700; font-size: .88rem; }
+.refine { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.refine input { margin: 4px 0 0; }
+.refine .btn { margin-top: 4px; }
