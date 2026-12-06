@@ -626,7 +626,7 @@ Regole:
 - Se la richiesta non riguarda la cucina, proponi comunque una ricetta adatta alla dispensa.`;
 
 async function askRecipe() {
-  const key = settings.geminiKey;
+  const key = cleanKey(settings.geminiKey);
   const status = $('#ai-status');
   if (!key) {
     status.innerHTML = 'Per usare questa funzione inserisci la tua chiave gratuita di Google Gemini nelle <a href="#" id="go-settings">impostazioni ⚙️</a>.';
@@ -657,6 +657,7 @@ async function askRecipe() {
     const text = d.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
     if (!text) throw new GeminiError(d.promptFeedback?.blockReason ? 'Richiesta bloccata dai filtri di Gemini: prova a riformularla.' : 'Risposta vuota da Gemini, riprova.');
     const rec = JSON.parse(text);
+    if (!Array.isArray(rec.ingredienti) || !Array.isArray(rec.passaggi)) throw new GeminiError('risposta incompleta, riprova.');
     // collega gli ingredienti agli elementi della dispensa (per "L'ho cucinata")
     rec.ingredienti.forEach((x) => {
       const id = Number.isInteger(x.rif_dispensa) ? snapshot[x.rif_dispensa] : null;
@@ -676,7 +677,11 @@ async function askRecipe() {
 
 function geminiErrorText(e) {
   if (e instanceof SyntaxError) return 'Gemini ha risposto in modo inatteso. Riprova.';
-  if (!(e instanceof GeminiError)) return navigator.onLine === false ? 'Sei offline: controlla la connessione.' : 'Errore di rete, riprova.';
+  if (!(e instanceof GeminiError)) {
+    if (navigator.onLine === false) return 'Sei offline: controlla la connessione.';
+    if (/header|ISO-8859|non ISO/i.test(e.message)) return 'La chiave contiene caratteri non validi: reincollala nelle impostazioni ⚙️.';
+    return 'Impossibile contattare Gemini (' + (e.message || e) + '). Se usi un blocco pubblicità o una VPN, prova a disattivarli.';
+  }
   if (e.reason === 'API_KEY_INVALID' || e.status === 400 && /key/i.test(e.message)) return 'La chiave Gemini non è valida: controllala nelle impostazioni ⚙️.';
   if (e.status === 429) return 'Hai raggiunto il limite gratuito di Gemini per ora. Riprova tra qualche minuto (o domani).';
   if (e.status === 403) return 'Gemini ha rifiutato la richiesta: verifica che la chiave sia attiva su aistudio.google.com.';
@@ -752,8 +757,21 @@ function openSettings() {
   $('#s-basics').checked = settings.basics; $('#s-email').value = settings.email;
   $('#settings').hidden = false; $('#sheet-backdrop').hidden = false;
 }
+// Toglie spazi e caratteri invisibili che il copia-incolla dal telefono può aggiungere
+function cleanKey(k) { return (k || '').replace(/[^A-Za-z0-9_-]/g, ''); }
+function keyProblem(raw) {
+  if (!raw.trim()) return '';
+  if (/[…]|\.\.\./.test(raw)) return 'La chiave contiene dei puntini: hai copiato la versione abbreviata. Su AI Studio apri la chiave e usa il pulsante "Copia".';
+  const k = cleanKey(raw);
+  if (!k.startsWith('AIza')) return 'La chiave deve iniziare con "AIza". Controlla di aver copiato quella giusta.';
+  if (k.length !== 39) return `La chiave sembra incompleta (${k.length} caratteri invece di 39). Ricopiala con il pulsante "Copia" di AI Studio.`;
+  return '';
+}
 $('#s-close').addEventListener('click', () => {
-  const key = $('#s-gemini').value.trim();
+  const raw = $('#s-gemini').value;
+  const problem = keyProblem(raw);
+  if (problem && !confirm(problem + '\n\nSalvarla comunque?')) { $('#s-gemini').focus(); return; }
+  const key = cleanKey(raw);
   if (key !== (settings.geminiKey || '')) { settings.geminiKey = key; settings.geminiModel = null; $('#ai-status').textContent = ''; }
   settings.basics = $('#s-basics').checked; settings.email = $('#s-email').value.trim();
   saveSettings(); quotaHit = false; closeSheet(); lastSearchVersion = -1;
