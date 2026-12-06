@@ -720,7 +720,10 @@ async function geminiGenerate(body) {
   if (!key) { const e = new GeminiError('Chiave mancante'); e.reason = 'NOKEY'; throw e; }
   let models = await geminiModels(key), refreshed = false, lastErr = null;
   const u = geminiUsage();
-  const tiers = () => [['flash', models.flash], ['lite', models.lite]].filter(([t, m]) => m && !u[t + 'Out']);
+  // solo testo: prima Flash-Lite (risponde in 1-2 s e ha un limite alto); con foto: prima Flash (legge meglio)
+  const hasImage = (body.contents || []).some((c) => (c.parts || []).some((p) => p.inlineData));
+  const order = hasImage ? ['flash', 'lite'] : ['lite', 'flash'];
+  const tiers = () => order.map((t) => [t, models[t]]).filter(([t, m]) => m && !u[t + 'Out']);
   for (let list = tiers(), i = 0; i < list.length; i++) {
     const [tier, model] = list[i];
     for (let attempt = 0; attempt < 3; attempt++) {
