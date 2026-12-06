@@ -649,11 +649,20 @@ let savedRecipes = store.get('savedRecipes', []);
 class GeminiError extends Error {}
 
 async function geminiFetch(path, key, body) {
-  const r = await fetch(GEMINI + path, {
-    method: body ? 'POST' : 'GET',
-    headers: { 'x-goog-api-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  // oltre 40 secondi senza risposta si considera il modello sovraccarico
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 40000);
+  let r;
+  try {
+    r = await fetch(GEMINI + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'x-goog-api-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    if (e.name !== 'AbortError') throw e;
+    const err = new GeminiError('Gemini non ha risposto in tempo'); err.status = 504; err.reason = 'TIMEOUT'; throw err;
+  } finally { clearTimeout(timer); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const reason = d.error?.details?.find((x) => x.reason)?.reason || d.error?.status || '';
@@ -723,7 +732,12 @@ async function geminiGenerate(body) {
         lastErr = e;
         if (e.status === 404 && !refreshed) { refreshed = true; models = await geminiModels(key, true); list = tiers(); i = -1; break; }
         if (e.status === 429) { if (isDailyQuota(e)) { u[tier + 'Out'] = true; saveUsage(u); } break; } // passa al modello successivo
-        if (e.status >= 500 && attempt < 2) { await sleep(1500 * (attempt + 1)); continue; }
+        if (e.status >= 500) {
+          // sovraccarico: se c'è l'altro modello si passa subito a quello, altrimenti si riprova una volta
+          if (i < list.length - 1) break;
+          if (attempt < 1 && e.reason !== 'TIMEOUT') { await sleep(1500); continue; }
+          throw e;
+        }
         // un modello che rifiuta la richiesta (non la chiave) non deve bloccare: si prova l'altro
         if ([400, 401, 403].includes(e.status) && !isKeyError(e) && i < list.length - 1) break;
         throw e;
@@ -849,7 +863,7 @@ const IDEAS_SCHEMA = {
     modo: { type: 'STRING', enum: ['idee', 'ricetta'] },
     messaggio: { type: 'STRING', nullable: true },
     idee: {
-      type: 'ARRAY', nullable: true,
+      type: 'ARRAY', minItems: 1,
       items: {
         type: 'OBJECT',
         properties: {
@@ -863,14 +877,14 @@ const IDEAS_SCHEMA = {
         required: ['titolo', 'descrizione', 'tempo_minuti', 'difficolta', 'da_comprare'],
       },
     },
-    ricetta: { ...AI_SCHEMA, nullable: true },
   },
-  required: ['modo'],
+  required: ['modo', 'messaggio', 'idee'],
 };
 const IDEAS_SYSTEM = `${AI_SYSTEM}
 Stai conversando con l'utente per decidere cosa cucinare.
 - Se la richiesta è generica ("cosa posso fare stasera", "un'idea per cena", "qualcosa di leggero"), rispondi con modo "idee": 4 proposte DIVERSE tra loro (per tipo di piatto, tempo, ingrediente principale), ciascuna con titolo, una riga di descrizione invitante, tempo, difficoltà, "da_comprare" (nomi degli ingredienti che mancano, vuoto se ha tutto) e "usa_in_scadenza" (nomi dei prodotti in scadenza che usa). Metti prima le idee che usano ciò che scade prima e richiedono meno acquisti. "messaggio": una frase breve e amichevole.
-- Se l'utente nomina un piatto preciso o chiede esplicitamente la ricetta completa, rispondi con modo "ricetta" e compila "ricetta".
+- Se l'utente nomina un piatto preciso (es. "carbonara per 2"), rispondi con modo "ricetta" e metti in "idee" UNA sola idea: quel piatto.
+- "idee" non deve mai essere vuoto.
 - Se l'utente scarta le idee o chiede di cambiare ("più leggero", "senza forno", "più veloce", "altro"), proponi 4 idee NUOVE che rispettano la nuova richiesta e non ripetere quelle già proposte.`;
 
 let chat = null; // { history: [...contents], ideas: [...], snapshot, people, onlyOwned }
@@ -901,14 +915,12 @@ async function askRecipe(followUp) {
     chat.history.push({ role: 'model', parts: [{ text: raw }] });
     chefStatus('');
     if (followUp) input.value = '';
-    if (res.modo === 'ricetta' && res.ricetta) {
-      const rec = linkIngredients(res.ricetta, chat.snapshot);
-      rec.richiesta = text;
-      if (!chat.ideas.length) chat = null; // richiesta diretta: nessuna conversazione da mostrare
-      renderIdeas(); openAiRecipe(rec);
+    if (!res.idee?.length) throw new GeminiError('nessuna idea ricevuta, riprova.');
+    if (res.modo === 'ricetta' && !chat.ideas.length) {
+      // piatto preciso: si va dritti alla ricetta completa
+      await openIdea(res.idee[0], null, true);
       return;
     }
-    if (!res.idee?.length) throw new GeminiError('nessuna idea ricevuta, riprova.');
     chat.ideas = res.idee; chat.message = res.messaggio || '';
     chat.round = (chat.round || 0) + 1;
     renderIdeas();
@@ -968,15 +980,18 @@ $('#ai-ideas').addEventListener('click', async (e) => {
 $('#ai-ideas').addEventListener('submit', (e) => { e.preventDefault(); askRecipe(true); });
 
 // Ricetta completa dell'idea scelta (ricordata, così riaprirla non costa un'altra richiesta)
-async function openIdea(idea, btn) {
+// direct = piatto chiesto per nome: niente lista di idee da mostrare
+async function openIdea(idea, btn, direct) {
   if (idea.rec) { openAiRecipe(idea.rec); return; }
   const { people, onlyOwned } = chatOptions();
+  const snapshot = chat.snapshot;
   const wishes = chat.history.filter((h) => h.role === 'user').slice(1).map((h) => h.parts[0].text.split('\n(')[0]);
   const request = `Ricetta completa di "${idea.titolo}": ${idea.descrizione}${wishes.length ? `\nTieni conto di queste richieste: ${wishes.join('; ')}.` : ''}`;
+  if (direct) { chat = null; renderIdeas(); }
   setChefBusy(true, `👨‍🍳 Preparo la ricetta di ${idea.titolo}…`);
-  btn.querySelector('.idea-go').textContent = '…';
+  const go = btn?.querySelector('.idea-go'); if (go) go.textContent = '…';
   try {
-    const rec = linkIngredients(await geminiJson({ system: AI_SYSTEM, parts: [{ text: buildPrompt(request, people, onlyOwned) }], schema: AI_SCHEMA, temperature: 0.6 }), chat.snapshot);
+    const rec = linkIngredients(await geminiJson({ system: AI_SYSTEM, parts: [{ text: buildPrompt(request, people, onlyOwned) }], schema: AI_SCHEMA, temperature: 0.6 }), snapshot);
     rec.richiesta = idea.titolo;
     idea.rec = rec;
     chefStatus('');
@@ -985,7 +1000,7 @@ async function openIdea(idea, btn) {
     chefStatus(geminiErrorText(err));
   } finally {
     setChefBusy(false);
-    btn.querySelector('.idea-go').textContent = 'Ricetta ›';
+    if (go) go.textContent = 'Ricetta ›';
   }
 }
 
