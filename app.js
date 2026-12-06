@@ -1040,11 +1040,26 @@ function openAiRecipe(rec, savedId) {
         <span class="badge ok">${esc(rec.difficolta)}</span>
         <span class="badge ${toBuy ? 'warn' : 'ok'}">${toBuy ? toBuy + ' da comprare' : 'hai tutto'}</span>
       </div>
+      <div class="row wrap media-links">
+        <a class="btn secondary" target="_blank" rel="noopener" href="https://www.google.com/search?tbm=isch&q=${encodeURIComponent(rec.titolo + ' ricetta')}">📷 Vedi foto</a>
+        <a class="btn secondary" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(rec.titolo + ' ricetta')}">▶️ Video</a>
+      </div>
       <h3>Ingredienti</h3>
       <ul class="ing-list">${rec.ingredienti.map((x) => `<li class="${x.stato === 'da_comprare' ? 'miss' : ''}"><span class="mark">${label[x.stato] || '•'}</span><span class="nm">${esc(x.nome)}</span><span class="meas">${esc(x.quantita)}</span></li>`).join('')}</ul>
       <h3>Preparazione</h3>
-      <ol class="steps">${rec.passaggi.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+      <ol class="steps">${rec.passaggi.map((s, i) => `<li>${esc(s)} <button class="step-ask" data-step="${i}" aria-label="Chiedi allo chef su questo passaggio">❓</button></li>`).join('')}</ol>
       ${rec.consiglio ? `<div class="note">💡 ${esc(rec.consiglio)}</div>` : ''}
+      <h3 id="cook-title">👨‍🍳 Hai dubbi? Chiedi allo chef</h3>
+      <p class="muted small" style="margin-top:-4px">Fai domande su questa ricetta: cotture, sostituzioni, come capire quando è pronta. Tocca ❓ accanto a un passaggio per farti spiegare quello.</p>
+      <div id="cook-chat"></div>
+      <div class="chips" id="cook-chips">
+        ${['Come capisco quando è pronto?', 'Posso sostituire un ingrediente?', 'Si può preparare in anticipo?', 'Come lo conservo?', 'Con cosa lo abbino?'].map((q) => `<button type="button" class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}
+      </div>
+      <form id="cook-form" class="row" autocomplete="off" style="margin-top:8px">
+        <input id="cook-q" class="grow" placeholder="Es. quanto deve cuocere il sugo?" style="margin:0">
+        <button class="btn primary" id="cook-btn">Chiedi</button>
+      </form>
+      <p id="cook-status" class="muted small"></p>
       <p class="muted small">Ricetta creata dall'intelligenza artificiale: controlla dosi e cotture con buon senso.</p>
       <div class="row wrap">
         ${savedId ? `<button class="btn danger" id="ai-unsave">🗑 Elimina dai salvati</button>` : `<button class="btn secondary" id="ai-save">⭐ Salva ricetta</button>`}
@@ -1073,6 +1088,76 @@ function openAiRecipe(rec, savedId) {
     const used = new Set(rec.ingredienti.map((x) => pantry.find((p) => p.id === x.pid)).filter(Boolean));
     consumeItems(used);
   });
+  // domande allo chef su questa ricetta
+  renderCookChat(rec);
+  const ask = (q) => { $('#cook-q').value = q; askAboutRecipe(rec); };
+  $('#cook-chips').addEventListener('click', (e) => { const c = e.target.closest('[data-q]'); if (c) ask(c.dataset.q); });
+  $('#rd-body .steps').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-step]'); if (!b) return;
+    const i = +b.dataset.step;
+    ask(`Spiegami meglio il passaggio ${i + 1}: "${rec.passaggi[i]}". Come lo faccio bene e come capisco che è fatto?`);
+    $('#cook-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('#cook-form').addEventListener('submit', (e) => { e.preventDefault(); askAboutRecipe(rec); });
+}
+
+/* ---- Domande allo chef su una ricetta (le risposte restano con la ricetta) ---- */
+const COOK_SYSTEM = `Sei uno chef casalingo italiano che aiuta l'utente mentre prepara la ricetta qui sotto.
+Rispondi in italiano, pratico e breve: al massimo 6-8 frasi o un breve elenco. Dai tempi, fuoco/temperature, segnali per capire a che punto sei (colore, consistenza, profumo) e trucchi utili.
+Per le sostituzioni proponi alternative realistiche e di' cosa cambia. Se serve sicurezza alimentare (carne, uova, conservazione), sii chiaro.
+Formattazione: solo testo, elenchi con "- " e grassetto con **parola**. Niente titoli.
+Se la domanda non riguarda la cucina, riporta gentilmente il discorso sulla ricetta.`;
+function recipeAsText(rec) {
+  return `RICETTA: ${rec.titolo} (${rec.porzioni} persone, ${rec.tempo_minuti} min, ${rec.difficolta})
+${rec.descrizione || ''}
+Ingredienti:
+${rec.ingredienti.map((x) => `- ${x.nome}: ${x.quantita}`).join('\n')}
+Preparazione:
+${rec.passaggi.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
+}
+// testo semplice con elenchi "- " e **grassetto** -> HTML sicuro
+function chefText(t) {
+  return esc(t.trim()).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').split(/\n+/)
+    .map((l) => (/^\s*[-•*]\s+/.test(l) ? `<li>${l.replace(/^\s*[-•*]\s+/, '')}</li>` : `<p>${l}</p>`)).join('')
+    .replace(/(<li>.*?<\/li>)+/g, (m) => `<ul>${m}</ul>`);
+}
+function renderCookChat(rec) {
+  const el = $('#cook-chat'); if (!el) return;
+  el.innerHTML = (rec.domande || []).map((d) => `<div class="bubble me">${esc(d.q)}</div><div class="bubble chef">${chefText(d.a)}</div>`).join('');
+}
+async function askAboutRecipe(rec) {
+  const input = $('#cook-q'), status = $('#cook-status');
+  const q = input.value.trim(); if (!q) { input.focus(); return; }
+  if (!requireKey(status)) return;
+  rec.domande = rec.domande || [];
+  const contents = [];
+  rec.domande.forEach((d, i) => {
+    contents.push({ role: 'user', parts: [{ text: i === 0 ? `${recipeAsText(rec)}\n\nDOMANDA: ${d.q}` : d.q }] });
+    contents.push({ role: 'model', parts: [{ text: d.a }] });
+  });
+  contents.push({ role: 'user', parts: [{ text: rec.domande.length ? q : `${recipeAsText(rec)}\n\nDOMANDA: ${q}` }] });
+  // mostra subito la domanda, con lo chef "che scrive"
+  $('#cook-chat').insertAdjacentHTML('beforeend', `<div class="bubble me">${esc(q)}</div><div class="bubble chef typing">👨‍🍳 …</div>`);
+  input.value = ''; status.textContent = '';
+  $('#cook-btn').disabled = true;
+  $('#cook-chat .typing').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  try {
+    const d = await geminiGenerate({ systemInstruction: { parts: [{ text: COOK_SYSTEM }] }, contents, generationConfig: { temperature: 0.5, maxOutputTokens: 700 } });
+    const a = d.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+    if (!a) throw new GeminiError(d.promptFeedback?.blockReason ? 'domanda bloccata dai filtri di Gemini, prova a riformularla.' : 'risposta vuota, riprova.');
+    if (currentRecipe !== rec) return;
+    rec.domande.push({ q, a });
+    if (savedRecipes.some((s) => s.rec === rec)) store.set('savedRecipes', savedRecipes); // resta con la ricetta salvata
+    renderCookChat(rec);
+    const bubbles = document.querySelectorAll('#cook-chat .bubble.chef');
+    bubbles[bubbles.length - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    if (currentRecipe !== rec) return;
+    renderCookChat(rec); input.value = q;
+    status.textContent = geminiErrorText(e);
+  } finally {
+    const b = $('#cook-btn'); if (b) b.disabled = false;
+  }
 }
 
 function renderSaved() {
