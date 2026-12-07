@@ -314,3 +314,27 @@ label.check select { width: auto; margin: 0; padding: 6px 8px; }
 .bubble.chef ul { margin: 2px 0 6px; padding-left: 18px; }
 .bubble.typing { color: var(--muted); animation: blink 1.2s infinite; }
 @keyframes blink { 50% { opacity: .45; } }
+
+/* Calorie */
+.nutri { background: var(--soft); border-radius: var(--radius); padding: 10px 12px; margin: 10px 0 4px; }
+.nutri-k { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.nutri-k b { font-size: 1.3rem; }
+.nutri-k small { color: var(--muted); }
+.nutri-m { display: flex; gap: 8px; margin: 6px 0 4px; }
+.nutri-m span { flex: 1; background: var(--card); border-radius: 10px; padding: 6px 4px; text-align: center; font-size: .78rem; color: var(--muted); }
+.nutri-m b { display: block; color: var(--text); font-size: .95rem; }
+#rd-nutri > .btn { margin: 10px 0 2px; }
+
+/* Scadenze pronte */
+.preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 6px; }
+.preset { text-align: left; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+.preset b { font-size: .9rem; }
+.preset small { color: var(--muted); font-size: .75rem; line-height: 1.25; }
+
+/* Previsione e confronto */
+.forecast .fc-big { font-size: 1.5rem; font-weight: 700; margin: 2px 0 4px; }
+.forecast .fc-big small { font-size: .85rem; font-weight: 400; color: var(--muted); }
+.cmp-row { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: .92rem; }
+.cmp-row .up { color: var(--warn); font-weight: 600; white-space: nowrap; }
+.cmp-row .down { color: var(--primary); font-weight: 600; white-space: nowrap; }
+.cmp-row small { font-weight: 400; }

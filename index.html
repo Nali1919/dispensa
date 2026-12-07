@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Casa Smart">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261206f">
+  <link rel="stylesheet" href="style.css?v=20261207b">
 </head>
 <body>
   <header class="topbar">
@@ -29,6 +29,7 @@
           <textarea id="nl-input" rows="2" placeholder="Es. dentista giovedì alle 15 · benzina 50 euro · bolletta luce 80 € ogni 2 mesi, scade il 20"></textarea>
           <button class="btn primary full" type="submit" id="nl-btn" style="margin-top:8px">✨ Aggiungi</button>
         </form>
+        <button type="button" class="btn secondary full" data-casa-photo style="margin-top:8px">📸 Foto di scontrino o bolletta</button>
         <p id="nl-status" class="muted small"></p>
       </div>
       <div id="today-body"></div>
@@ -38,6 +39,10 @@
     <section id="view-money" class="view">
       <div class="month-nav"><button data-mnav="-1" aria-label="Mese precedente">◀</button><b id="money-month"></b><button data-mnav="1" aria-label="Mese successivo">▶</button></div>
       <div id="money-summary" class="summary money"></div>
+      <div class="row" style="margin-bottom:10px">
+        <button type="button" class="btn secondary grow" data-casa-photo>📸 Scontrino / bolletta</button>
+        <button type="button" class="btn secondary" id="btn-export">📤 Esporta</button>
+      </div>
       <input type="search" id="money-search" placeholder="🔎 Cerca nelle note…" autocomplete="off">
       <div class="chips" id="money-filter"></div>
       <div id="money-list"></div>
@@ -50,6 +55,7 @@
 
     <!-- ===== CASA: PROMEMORIA ===== -->
     <section id="view-rem" class="view">
+      <button type="button" class="btn secondary full" id="btn-presets" style="margin-bottom:10px">🚗 Scadenze pronte: auto, documenti, casa…</button>
       <div id="rem-list"></div>
       <details class="card" id="rem-done-box"><summary>✅ Completati</summary><div id="rem-done"></div></details>
       <button class="fab" id="fab-rem" aria-label="Nuovo promemoria">+</button>
@@ -59,6 +65,7 @@
     <section id="view-stats" class="view">
       <div class="month-nav"><button data-snav="-1" aria-label="Mese precedente">◀</button><b id="stats-month"></b><button data-snav="1" aria-label="Mese successivo">▶</button></div>
       <div id="stats-summary" class="summary money"></div>
+      <div id="stats-forecast"></div>
       <div class="card viz-root"><h2>Uscite per categoria</h2><div id="stats-cats"></div></div>
       <div class="card viz-root"><h2>Ultimi 6 mesi</h2><div id="stats-bars"></div></div>
       <div class="card">
@@ -243,6 +250,7 @@
   </div>
 
   <!-- SCHEDA GENERICA DEL MODULO CASA (movimento, ricorrente, promemoria, budget, categoria) -->
+  <input type="file" id="casa-photo-file" accept="image/*" hidden>
   <div id="csheet" class="sheet" hidden><form id="csheet-form" autocomplete="off"></form></div>
   <div id="chart-tip" class="chart-tip" hidden></div>
 
@@ -282,8 +290,8 @@
   </nav>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-  <script src="data.js?v=20261206f"></script>
-  <script src="app.js?v=20261206f"></script>
-  <script src="casa.js?v=20261206f"></script>
+  <script src="data.js?v=20261207b"></script>
+  <script src="app.js?v=20261207b"></script>
+  <script src="casa.js?v=20261207b"></script>
 </body>
 </html>

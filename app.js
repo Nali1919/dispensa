@@ -575,6 +575,7 @@ async function openRecipe(r) {
       <h2 id="rd-title">${esc(cachedTitle(m.strMeal))}</h2>
       <div class="tags">${m.strArea ? `<span class="badge ok">${esc(m.strArea)}</span>` : ''}${m.strCategory ? `<span class="badge ok">${esc(m.strCategory)}</span>` : ''}
         <span class="badge ${r.miss.length ? 'warn' : 'ok'}">${r.miss.length ? r.miss.length + ' da comprare' : 'hai tutto'}</span></div>
+      <div id="rd-nutri">${store.get('kcal:' + m.idMeal) ? nutriBox(store.get('kcal:' + m.idMeal), 4) : '<button class="btn secondary" id="rd-kcal">🔥 Stima calorie</button>'}</div>
       <h3>Ingredienti</h3>
       <ul class="ing-list">${ingHtml}</ul>
       <h3>Preparazione</h3>
@@ -593,6 +594,11 @@ async function openRecipe(r) {
   const steps = splitSteps(m.strInstructions || '');
   $('#rd-orig').addEventListener('click', () => { renderSteps(steps); $('#rd-note').innerHTML = ''; });
   $('#rd-cooked').addEventListener('click', () => cooked(r));
+  // le ricette del ricettario non hanno calorie: stima su richiesta, ricordata sul telefono
+  $('#rd-kcal')?.addEventListener('click', async () => {
+    const n = await estimateNutrition(m.strMeal, r.ings.map((x) => `${x.name}: ${x.measure}`), 4);
+    if (n) store.set('kcal:' + m.idMeal, n);
+  });
   $('#rd-shop')?.addEventListener('click', (e) => shopMissing(e.target, r.miss.map((x) => itName(x.name)), cachedTitle(m.strMeal)));
 
   try {
@@ -789,6 +795,46 @@ function imageToBase64(file, maxSide = 1600, quality = 0.82) {
   });
 }
 
+// Valori nutrizionali stimati per UNA porzione
+const NUTRI_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    kcal: { type: 'INTEGER' },
+    proteine_g: { type: 'INTEGER' },
+    carboidrati_g: { type: 'INTEGER' },
+    grassi_g: { type: 'INTEGER' },
+  },
+  required: ['kcal', 'proteine_g', 'carboidrati_g', 'grassi_g'],
+};
+function nutriBox(n, porzioni) {
+  if (!n || !(n.kcal > 0)) return '';
+  return `<div class="nutri">
+    <div class="nutri-k"><b>🔥 ${n.kcal}</b> kcal<small>a porzione${porzioni > 1 ? ` · ${n.kcal * porzioni} in tutto` : ''}</small></div>
+    <div class="nutri-m"><span><b>${n.proteine_g} g</b>proteine</span><span><b>${n.carboidrati_g} g</b>carboidrati</span><span><b>${n.grassi_g} g</b>grassi</span></div>
+    <small class="muted">Stima indicativa calcolata dagli ingredienti.</small>
+  </div>`;
+}
+// Stima calorie su richiesta (ricettario o ricette vecchie): scrive il risultato in #rd-nutri
+async function estimateNutrition(title, ingredients, porzioni) {
+  const box = $('#rd-nutri');
+  const st = document.createElement('p'); st.className = 'muted small';
+  if (!requireKey(st)) { box.replaceChildren(st); return null; }
+  const btn = box.querySelector('button'); if (btn) { btn.disabled = true; btn.textContent = '🔥 Calcolo…'; }
+  try {
+    const n = await geminiJson({
+      system: 'Sei un nutrizionista. Stima in modo realistico i valori nutrizionali di UNA porzione della ricetta, partendo dagli ingredienti e dalle quantità (anche in inglese o in unità americane). Interi arrotondati.',
+      parts: [{ text: `Ricetta: ${title}\nPorzioni: ${porzioni || 'stimale tu (di solito 4)'}\nIngredienti:\n${ingredients.join('\n')}` }],
+      schema: NUTRI_SCHEMA, temperature: 0.2,
+    });
+    if (!(n.kcal > 0)) throw new GeminiError('stima non disponibile, riprova.');
+    box.innerHTML = nutriBox(n, porzioni);
+    return n;
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '🔥 Stima calorie'; }
+    st.textContent = geminiErrorText(e); box.append(st);
+    return null;
+  }
+}
 const AI_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -812,8 +858,9 @@ const AI_SCHEMA = {
     },
     passaggi: { type: 'ARRAY', items: { type: 'STRING' } },
     consiglio: { type: 'STRING' },
+    nutrizione: NUTRI_SCHEMA,
   },
-  required: ['titolo', 'descrizione', 'porzioni', 'tempo_minuti', 'difficolta', 'ingredienti', 'passaggi'],
+  required: ['titolo', 'descrizione', 'porzioni', 'tempo_minuti', 'difficolta', 'ingredienti', 'passaggi', 'nutrizione'],
 };
 
 function buildPrompt(request, people, onlyOwned) {
@@ -844,6 +891,7 @@ Regole:
 - Non dichiarare mai "dispensa" un ingrediente che non è nell'elenco.
 - Passaggi chiari e numerabili, uno per elemento, senza numerazione nel testo.
 - "consiglio": un suggerimento breve (variante, conservazione o abbinamento).
+- "nutrizione": stima realistica per UNA porzione (kcal, proteine, carboidrati, grassi in grammi), calcolata dalle quantità degli ingredienti, olio compreso.
 - Se la richiesta non riguarda la cucina, proponi comunque una ricetta adatta alla dispensa.`;
 
 // collega gli ingredienti agli elementi della dispensa (per "L'ho cucinata")
@@ -876,8 +924,9 @@ const IDEAS_SCHEMA = {
           difficolta: { type: 'STRING', enum: ['facile', 'media', 'difficile'] },
           da_comprare: { type: 'ARRAY', items: { type: 'STRING' } },
           usa_in_scadenza: { type: 'ARRAY', items: { type: 'STRING' } },
+          kcal_porzione: { type: 'INTEGER' },
         },
-        required: ['titolo', 'descrizione', 'tempo_minuti', 'difficolta', 'da_comprare'],
+        required: ['titolo', 'descrizione', 'tempo_minuti', 'difficolta', 'da_comprare', 'kcal_porzione'],
       },
     },
   },
@@ -888,6 +937,7 @@ Stai conversando con l'utente per decidere cosa cucinare.
 - Se la richiesta è generica ("cosa posso fare stasera", "un'idea per cena", "qualcosa di leggero"), rispondi con modo "idee": 4 proposte DIVERSE tra loro (per tipo di piatto, tempo, ingrediente principale), ciascuna con titolo, una riga di descrizione invitante, tempo, difficoltà, "da_comprare" (nomi degli ingredienti che mancano, vuoto se ha tutto) e "usa_in_scadenza" (nomi dei prodotti in scadenza che usa). Metti prima le idee che usano ciò che scade prima e richiedono meno acquisti. "messaggio": una frase breve e amichevole.
 - Se l'utente nomina un piatto preciso (es. "carbonara per 2"), rispondi con modo "ricetta" e metti in "idee" UNA sola idea: quel piatto.
 - "idee" non deve mai essere vuoto.
+- "kcal_porzione": stima realistica delle calorie di una porzione. "Più leggero" significa anche meno calorie.
 - Se l'utente scarta le idee o chiede di cambiare ("più leggero", "senza forno", "più veloce", "altro"), proponi 4 idee NUOVE che rispettano la nuova richiesta e non ripetere quelle già proposte.`;
 
 let chat = null; // { history: [...contents], ideas: [...], snapshot, people, onlyOwned }
@@ -955,6 +1005,7 @@ function renderIdeas() {
         <span class="tags">
           <span class="badge ok">⏱ ${esc(x.tempo_minuti)} min</span>
           <span class="badge ok">${esc(x.difficolta)}</span>
+          ${x.kcal_porzione > 0 ? `<span class="badge ok">🔥 ~${esc(x.kcal_porzione)} kcal</span>` : ''}
           <span class="badge ${x.da_comprare?.length ? 'warn' : 'ok'}">${x.da_comprare?.length ? '🛒 manca: ' + esc(x.da_comprare.join(', ')) : '✅ hai tutto'}</span>
           ${x.usa_in_scadenza?.length ? `<span class="badge bad">⏰ usa ${esc(x.usa_in_scadenza.join(', '))}</span>` : ''}
         </span>
@@ -1040,6 +1091,7 @@ function openAiRecipe(rec, savedId) {
         <span class="badge ok">${esc(rec.difficolta)}</span>
         <span class="badge ${toBuy ? 'warn' : 'ok'}">${toBuy ? toBuy + ' da comprare' : 'hai tutto'}</span>
       </div>
+      <div id="rd-nutri">${rec.nutrizione ? nutriBox(rec.nutrizione, rec.porzioni) : '<button class="btn secondary" id="rd-kcal">🔥 Stima calorie</button>'}</div>
       <div class="row wrap media-links">
         <a class="btn secondary" target="_blank" rel="noopener" href="https://www.google.com/search?tbm=isch&q=${encodeURIComponent(rec.titolo + ' ricetta')}">📷 Vedi foto</a>
         <a class="btn secondary" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(rec.titolo + ' ricetta')}">▶️ Video</a>
@@ -1087,6 +1139,13 @@ function openAiRecipe(rec, savedId) {
   $('#rd-cooked').addEventListener('click', () => {
     const used = new Set(rec.ingredienti.map((x) => pantry.find((p) => p.id === x.pid)).filter(Boolean));
     consumeItems(used);
+  });
+  // ricette salvate prima delle calorie: stima su richiesta
+  $('#rd-kcal')?.addEventListener('click', async () => {
+    const n = await estimateNutrition(rec.titolo, rec.ingredienti.map((x) => `${x.nome}: ${x.quantita}`), rec.porzioni);
+    if (!n || currentRecipe !== rec) return;
+    rec.nutrizione = n;
+    if (savedRecipes.some((s) => s.rec === rec)) store.set('savedRecipes', savedRecipes);
   });
   // domande allo chef su questa ricetta
   renderCookChat(rec);

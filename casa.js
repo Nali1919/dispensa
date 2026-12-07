@@ -19,8 +19,8 @@ const CASA_DEFAULT_CATS = [
   { id: 'entrate', name: 'Altre entrate', e: '💰', type: 'in' },
 ];
 const FREQ_LABEL = { 1: 'ogni mese', 2: 'ogni 2 mesi', 3: 'ogni 3 mesi', 6: 'ogni 6 mesi', 12: 'ogni anno' };
-const REPEAT_LABEL = { none: 'non si ripete', day: 'ogni giorno', week: 'ogni settimana', month: 'ogni mese', year: 'ogni anno' };
-const LEAD_LABEL = { 0: 'il giorno stesso', 1: '1 giorno prima', 3: '3 giorni prima', 7: '1 settimana prima' };
+const REPEAT_LABEL = { none: 'non si ripete', day: 'ogni giorno', week: 'ogni settimana', month: 'ogni mese', month6: 'ogni 6 mesi', year: 'ogni anno', year2: 'ogni 2 anni' };
+const LEAD_LABEL = { 0: 'il giorno stesso', 1: '1 giorno prima', 3: '3 giorni prima', 7: '1 settimana prima', 30: '1 mese prima' };
 
 /* ---------- Stato ---------- */
 const casa = {
@@ -276,7 +276,9 @@ function nextRepeat(date, repeat) {
   if (repeat === 'day') return addDaysISO(date, 1);
   if (repeat === 'week') return addDaysISO(date, 7);
   if (repeat === 'month') return addMonthsISO(date, 1);
+  if (repeat === 'month6') return addMonthsISO(date, 6);
   if (repeat === 'year') return addMonthsISO(date, 12);
+  if (repeat === 'year2') return addMonthsISO(date, 24);
   return null;
 }
 function remRow(r) {
@@ -332,7 +334,8 @@ function openRemForm(rem, preset = {}) {
       <label class="grow">Ripeti<select name="repeat">${options(REPEAT_LABEL, r.repeat || 'none')}</select></label>
       <label class="grow">Avvisami<select name="lead">${options(LEAD_LABEL, r.lead ?? 1)}</select></label>
     </div>
-    <p class="muted small">L'avviso compare nella schermata Oggi e con il numerino rosso su 🏠 Casa.</p>
+    <p class="muted small">L'avviso compare nella schermata Oggi e con il numerino rosso su 🏠 Casa. Per una notifica anche ad app chiusa, aggiungilo al calendario del telefono.</p>
+    <button type="button" class="btn secondary full" data-action="cal" style="margin-bottom:10px">📅 Aggiungi al calendario del telefono</button>
     ${sheetButtons(!!rem)}`, {
     init(form) {
       form.querySelector('#rem-kind').addEventListener('click', (e) => {
@@ -353,7 +356,16 @@ function openRemForm(rem, preset = {}) {
       if (rem) Object.assign(rem, data); else casa.rem.push({ id: newId(), done: false, created: Date.now(), ...data });
       casaSave('rem'); toast('✅ Promemoria salvato');
     },
-    actions: { del() { if (confirm('Eliminare questo promemoria?')) { casa.rem = casa.rem.filter((x) => x !== rem); casaSave('rem'); closeSheet(); } } },
+    actions: {
+      del() { if (confirm('Eliminare questo promemoria?')) { casa.rem = casa.rem.filter((x) => x !== rem); casaSave('rem'); closeSheet(); } },
+      // usa i valori scritti nel modulo, anche se non ancora salvati
+      cal() {
+        const f = $('#csheet-form');
+        const ev = { title: f.elements.title.value.trim(), kind, date: f.elements.date.value, time: kind === 'appt' ? f.elements.time.value : '', place: f.elements.place.value.trim(), repeat: f.elements.repeat.value, lead: +f.elements.lead.value };
+        if (!ev.title || !ev.date) { toast('Scrivi prima cosa e quando'); return; }
+        addToCalendar(ev);
+      },
+    },
   });
 }
 
@@ -405,6 +417,7 @@ function renderStats() {
     return `<div class="hbar" data-tip="${esc(cat(id).name)}: ${eur(v)} · ${pct}%"><span class="lab">${cat(id).e} ${esc(cat(id).name)}</span><span class="val">${eur(v)}<small>${pct}%</small></span><div class="track"><div class="bar" style="width:${Math.max(1, v / max * 100)}%"></div></div></div>`;
   }).join('') : '<p class="muted">Nessuna uscita in questo mese.</p>';
 
+  renderForecast();
   renderMonthBars();
   renderBudget();
   renderCatList();
@@ -580,7 +593,7 @@ function nlToPreset(el) {
   return { kind: 'rem', preset: {
     title: el.titolo, kind: el.tipo_promemoria === 'attivita' ? 'task' : 'appt', date: isISO(el.data) ? el.data : todayISO(),
     time: /^\d{2}:\d{2}$/.test(el.ora || '') ? el.ora : '', place: el.luogo || '', repeat: REPEAT_MAP[el.ripetizione] || 'none',
-    lead: [0, 1, 3, 7].includes(el.anticipo_giorni) ? el.anticipo_giorni : 1,
+    lead: [0, 1, 3, 7, 30].includes(el.anticipo_giorni) ? el.anticipo_giorni : 1,
   } };
 }
 function describePreset({ kind, preset: p }) {
@@ -672,6 +685,236 @@ $('#btn-cat-add').addEventListener('click', openCatForm);
 $('#money-search').addEventListener('input', renderMoney);
 // quando si torna sull'app (es. il giorno dopo) aggiorna date e avvisi
 document.addEventListener('visibilitychange', () => { if (!document.hidden) casaRefresh(); });
+
+/* =====================================================================
+   FOTO DI SCONTRINI E BOLLETTE (Gemini)
+   ===================================================================== */
+const DOC_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    tipo: { type: 'STRING', enum: ['scontrino', 'bolletta', 'altro'] },
+    fornitore: { type: 'STRING', nullable: true },
+    descrizione: { type: 'STRING' },
+    importo: { type: 'NUMBER', nullable: true },
+    data: { type: 'STRING', nullable: true },
+    scadenza: { type: 'STRING', nullable: true },
+    periodicita_mesi: { type: 'INTEGER', nullable: true },
+    categoria_id: { type: 'STRING' },
+    leggibile: { type: 'BOOLEAN' },
+  },
+  required: ['tipo', 'descrizione', 'categoria_id', 'leggibile'],
+};
+function docSystem() {
+  return `Leggi la foto di uno scontrino, una ricevuta, una fattura o una bolletta italiana. Oggi è ${todayISO()}.
+- "tipo": "bolletta" per luce, gas, acqua, telefono/internet, rifiuti, condominio o simili da pagare entro una scadenza; "scontrino" per acquisti già pagati; altrimenti "altro".
+- "importo": il TOTALE da pagare o pagato, in euro (non l'IVA né i parziali).
+- "data": data del documento AAAA-MM-GG. "scadenza": per le bollette la data di scadenza del pagamento.
+- "periodicita_mesi": per le bollette ogni quanti mesi arriva (1, 2, 3, 6 o 12), se si capisce dal periodo fatturato.
+- "fornitore": negozio o azienda. "descrizione": breve, es. "Benzina Eni", "Bolletta luce Enel", "Farmacia".
+- "categoria_id" scegli da: ${allCats().filter((c) => c.type === 'out').map((c) => `${c.id} (${c.name})`).join(', ')}.
+- "leggibile": false se la foto non è un documento di spesa o non si legge il totale.`;
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-casa-photo]')) { const f = $('#casa-photo-file'); f.value = ''; f.click(); } });
+$('#casa-photo-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  const status = $('#nl-status');
+  if (!requireKey(status)) { showView('view-today'); return; }
+  toast('📸 Leggo il documento…', 6000);
+  try {
+    const img = await imageToBase64(file, 1800, 0.82);
+    const r = await geminiJson({ system: docSystem(), parts: [{ inlineData: { mimeType: 'image/jpeg', data: img } }, { text: 'Leggi questo documento.' }], schema: DOC_SCHEMA, temperature: 0.1 });
+    $('#toast').hidden = true;
+    if (!r.leggibile || !(r.importo > 0)) { toast('Non riesco a leggere il totale: prova una foto più dritta e illuminata, o inseriscilo a mano.', 4500); return; }
+    const catId = allCats().some((c) => c.id === r.categoria_id && c.type === 'out') ? r.categoria_id : 'altro';
+    const amount = Math.round(r.importo * 100) / 100;
+    const note = r.descrizione || r.fornitore || '';
+    if (r.tipo === 'bolletta') { openBillChoice({ amount, catId, note, date: isISO(r.data) ? r.data : todayISO(), due: isISO(r.scadenza) ? r.scadenza : null, freq: [1, 2, 3, 6, 12].includes(r.periodicita_mesi) ? r.periodicita_mesi : 2 }); return; }
+    openTxForm(null, { type: 'out', amount, cat: catId, note, date: isISO(r.data) && diffDays(r.data) <= 0 ? r.data : todayISO(), src: 'foto' }, '📸 Controlla e salva');
+  } catch (err) {
+    $('#toast').hidden = true;
+    toast(geminiErrorText(err), 5000);
+  }
+});
+// Bolletta letta dalla foto: già pagata, da pagare (ricorrente) o entrambe
+function openBillChoice(b) {
+  const GENERIC = ['bolletta', 'fattura', 'spesa', 'pagamento', 'canone'];
+  const existing = casa.rec.find((r) => norm(r.name).split(' ').some((w) => w.length > 3 && !GENERIC.includes(w) && norm(b.note).includes(w)));
+  openCSheet(`
+    <h2>🧾 Bolletta letta</h2>
+    <p><b>${esc(b.note)}</b><br>${eur(b.amount)}${b.due ? ` · scadenza <b>${esc(shortDate(b.due))}</b>` : ''}</p>
+    <p class="muted small">Cosa vuoi fare?</p>
+    <button type="button" class="btn primary full" data-action="paid">✅ L'ho già pagata: registra la spesa</button>
+    <button type="button" class="btn secondary full" style="margin-top:8px" data-action="rec">🔁 ${existing ? `Aggiorna "${esc(existing.name)}" con questa scadenza` : 'Da pagare: aggiungila alle spese ricorrenti'}</button>
+    <div class="row" style="margin-top:12px"><span class="grow"></span><button type="button" class="btn secondary" data-close>Annulla</button></div>`, {
+    actions: {
+      paid() { openTxForm(null, { type: 'out', amount: b.amount, cat: b.catId, note: b.note, date: todayISO(), src: 'foto', ...(existing ? { recId: existing.id } : {}) }, '📸 Controlla e salva'); },
+      rec() {
+        if (existing) openRecForm(existing);
+        else openRecForm(null, { name: b.note, amount: b.amount, cat: b.catId, freq: b.freq, next: b.due || todayISO(), remind: 3 });
+        if (existing) { const f = $('#csheet-form'); f.elements.amount.value = String(b.amount).replace('.', ','); if (b.due) f.elements.next.value = b.due; }
+      },
+    },
+  });
+}
+
+/* =====================================================================
+   CALENDARIO DEL TELEFONO (notifiche vere anche ad app chiusa)
+   ===================================================================== */
+const RRULE = { day: 'DAILY', week: 'WEEKLY', month: 'MONTHLY', month6: 'MONTHLY;INTERVAL=6', year: 'YEARLY', year2: 'YEARLY;INTERVAL=2' };
+const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function calDates(ev) {
+  const d = ev.date.replace(/-/g, '');
+  if (!ev.time) return { allDay: true, start: d, end: addDaysISO(ev.date, 1).replace(/-/g, '') };
+  const [h, m] = ev.time.split(':').map(Number);
+  const end = new Date(parseD(ev.date).getTime() + (h * 60 + m + 60) * 6e4);
+  const fmt = (dt) => `${isoDate(dt).replace(/-/g, '')}T${String(dt.getHours()).padStart(2, '0')}${String(dt.getMinutes()).padStart(2, '0')}00`;
+  return { allDay: false, start: `${d}T${String(h).padStart(2, '0')}${String(m).padStart(2, '0')}00`, end: fmt(end) };
+}
+function addToCalendar(ev) {
+  const { allDay, start, end } = calDates(ev);
+  const details = `Promemoria da Casa Smart${ev.lead ? ` · avviso ${LEAD_LABEL[ev.lead] || ''}` : ''}`;
+  if (!isApple()) {
+    // Android e computer: Google Calendar con l'evento già compilato
+    const p = new URLSearchParams({ action: 'TEMPLATE', text: ev.title, dates: `${start}/${end}`, details, location: ev.place || '', ctz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Rome' });
+    if (RRULE[ev.repeat]) p.set('recur', `RRULE:FREQ=${RRULE[ev.repeat]}`);
+    window.open('https://calendar.google.com/calendar/render?' + p.toString(), '_blank', 'noopener');
+    return;
+  }
+  // iPhone: file .ics, che Safari apre con "Aggiungi al calendario"
+  const icsEsc = (s) => String(s).replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+  const alarm = ev.lead ? `-P${ev.lead}D` : (allDay ? '-PT0M' : '-PT1H');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Casa Smart//IT', 'BEGIN:VEVENT',
+    `UID:${newId()}@casasmart`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
+    allDay ? `DTSTART;VALUE=DATE:${start}` : `DTSTART:${start}`, allDay ? `DTEND;VALUE=DATE:${end}` : `DTEND:${end}`,
+    `SUMMARY:${icsEsc(ev.title)}`, ev.place ? `LOCATION:${icsEsc(ev.place)}` : '', `DESCRIPTION:${icsEsc(details)}`,
+    RRULE[ev.repeat] ? `RRULE:FREQ=${RRULE[ev.repeat]}` : '',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(ev.title)}`, `TRIGGER:${alarm}`, 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].filter(Boolean);
+  downloadFile(lines.join('\r\n'), `${ev.title.replace(/[^\w\- ]+/g, '').trim() || 'promemoria'}.ics`, 'text/calendar');
+}
+function downloadFile(text, name, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* =====================================================================
+   SCADENZE PRONTE
+   ===================================================================== */
+const PRESETS = [
+  ['🚗 Auto', [
+    ['Revisione auto', 'year2', 30, 'La prima dopo 4 anni dall\'immatricolazione'],
+    ['Bollo auto', 'year', 7], ['Assicurazione auto', 'year', 30], ['Tagliando auto', 'year', 7],
+    ['Cambio gomme', 'month6', 7, 'Invernali dal 15 novembre, estive dal 15 aprile'],
+  ]],
+  ['🪪 Documenti', [
+    ['Rinnovo carta d\'identità', 'none', 30], ['Rinnovo patente', 'none', 30], ['Rinnovo passaporto', 'none', 30], ['Tessera sanitaria', 'none', 30],
+  ]],
+  ['🏠 Casa', [
+    ['Manutenzione caldaia', 'year', 7], ['Pulizia filtri condizionatore', 'year', 7], ['Lettura contatori', 'month6', 1], ['Cambio filtro cappa', 'month6', 3],
+  ]],
+  ['❤️ Salute e famiglia', [
+    ['Controllo dal dentista', 'month6', 7], ['Visita oculistica', 'year', 7], ['Vaccino del cane/gatto', 'year', 7], ['Antiparassitario animale', 'month', 1],
+  ]],
+];
+function openPresets() {
+  openCSheet(`
+    <h2>🚗 Scadenze pronte</h2>
+    <p class="muted small">Tocca una scadenza: si apre già compilata, scegli solo la data. Si ripete da sola e ti avvisa in anticipo.</p>
+    ${PRESETS.map(([group, items]) => `<div class="fieldset-title">${group}</div><div class="preset-grid">${items.map(([t, rep, , hint]) => `<button type="button" class="preset" data-action="p_${encodeURIComponent(t)}"><b>${esc(t)}</b><small>${esc(REPEAT_LABEL[rep])}${hint ? ' · ' + esc(hint) : ''}</small></button>`).join('')}</div>`).join('')}
+    <div class="row" style="margin-top:12px"><span class="grow"></span><button type="button" class="btn secondary" data-close>Chiudi</button></div>`, {
+    actions: new Proxy({}, {
+      get(_, key) {
+        if (!String(key).startsWith('p_')) return undefined;
+        const title = decodeURIComponent(String(key).slice(2));
+        const item = PRESETS.flatMap(([, it]) => it).find(([t]) => t === title);
+        return () => {
+          openRemForm(null, { title, kind: 'task', repeat: item[1], lead: item[2], date: todayISO(), place: item[3] || '' });
+          // apre subito il calendario per scegliere la data (serve farlo durante il tocco)
+          const d = $('#csheet-form').elements.date;
+          try { d.showPicker?.(); } catch { d.focus(); }
+          toast('📅 Scegli la data della scadenza', 2500);
+        };
+      },
+    }),
+  });
+}
+
+/* =====================================================================
+   PREVISIONE DI FINE MESE E CONFRONTO COL MESE PRECEDENTE
+   ===================================================================== */
+function renderForecast() {
+  const el = $('#stats-forecast'), cur = todayISO().slice(0, 7);
+  const isCur = statsMonth === cur;
+  const prevKey = shiftMonth(statsMonth, -1);
+  // per il mese in corso si confronta lo stesso periodo (1 → oggi) del mese prima
+  const day = isCur ? new Date().getDate() : 31;
+  const outOf = (k, upTo) => casa.tx.filter((x) => x.type === 'out' && monthKey(x.date) === k && +x.date.slice(8) <= upTo);
+  const now = outOf(statsMonth, day), prev = outOf(prevKey, day);
+  let html = '';
+  if (isCur && now.length) {
+    const dim = new Date(+cur.slice(0, 4), +cur.slice(5), 0).getDate();
+    const variable = sum(now.filter((x) => !x.recId));
+    const fixedSoFar = sum(now.filter((x) => x.recId));
+    const endISO = `${cur}-${String(dim).padStart(2, '0')}`;
+    const billsAhead = casa.rec.filter((r) => r.next > todayISO() && r.next <= endISO);
+    const forecast = variable / day * dim + fixedSoFar + sum(billsAhead);
+    html += `<div class="card forecast"><div class="muted small">📈 Previsione di fine mese</div>
+      <div class="fc-big">≈ ${eur(Math.round(forecast))} <small>di uscite</small></div>
+      <div class="muted small">Finora ${eur(sum(now))} in ${day} ${day === 1 ? 'giorno' : 'giorni'} (circa ${eur(variable / day)} al giorno di spese varie)${billsAhead.length ? ` + ${billsAhead.length === 1 ? 'una bolletta' : billsAhead.length + ' bollette'} in arrivo: ${eur(sum(billsAhead))}` : ''}.</div></div>`;
+  }
+  // confronto per categoria
+  const by = (arr) => arr.reduce((o, x) => ((o[x.cat] = (o[x.cat] || 0) + x.amount), o), {});
+  const a = by(now), b = by(prev);
+  const diffs = [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .map((id) => ({ id, d: (a[id] || 0) - (b[id] || 0), was: b[id] || 0 }))
+    .filter((x) => Math.abs(x.d) >= 5).sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 4);
+  if (diffs.length && prev.length) {
+    const prevName = monthLabel(prevKey).split(' ')[0];
+    html += `<div class="card"><div class="muted small" style="margin-bottom:6px">↔️ Rispetto a ${esc(prevName)}${isCur ? ' (stesso periodo)' : ''}: ${sum(now) >= sum(prev) ? '▲' : '▼'} ${eur(Math.abs(sum(now) - sum(prev)))} in totale</div>
+      ${diffs.map((x) => `<div class="cmp-row"><span>${cat(x.id).e} ${esc(cat(x.id).name)}</span><span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '▲ +' : '▼ −'}${eur(Math.abs(x.d))}${x.was ? ` <small>(${x.d > 0 ? '+' : '−'}${Math.round(Math.abs(x.d) / x.was * 100)}%)</small>` : ' <small>(nuova)</small>'}</span></div>`).join('')}</div>`;
+  }
+  el.innerHTML = html;
+}
+
+/* =====================================================================
+   ESPORTA PER EXCEL / GOOGLE FOGLI
+   ===================================================================== */
+function openExport() {
+  const y = moneyMonth.slice(0, 4);
+  openCSheet(`
+    <h2>📤 Esporta movimenti</h2>
+    <p class="muted small">Un file che si apre con Excel o Google Fogli (colonne: data, tipo, categoria, descrizione, importo).</p>
+    <button type="button" class="btn secondary full" data-action="month">Solo ${esc(monthLabel(moneyMonth))}</button>
+    <button type="button" class="btn secondary full" style="margin-top:8px" data-action="year">Tutto il ${y}</button>
+    <button type="button" class="btn secondary full" style="margin-top:8px" data-action="all">Tutti i movimenti</button>
+    <div class="row" style="margin-top:12px"><span class="grow"></span><button type="button" class="btn secondary" data-close>Annulla</button></div>`, {
+    actions: {
+      month() { exportCsv((x) => monthKey(x.date) === moneyMonth, `movimenti-${moneyMonth}`); },
+      year() { exportCsv((x) => x.date.startsWith(y), `movimenti-${y}`); },
+      all() { exportCsv(() => true, 'movimenti-tutti'); },
+    },
+  });
+}
+async function exportCsv(filter, name) {
+  const rows = casa.tx.filter(filter).sort((a, b) => a.date.localeCompare(b.date));
+  if (!rows.length) { toast('Nessun movimento in questo periodo'); return; }
+  // formato italiano: separatore ";" e virgola decimale, così Excel lo apre già in colonne
+  const cell = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const num = (n) => (n || 0).toFixed(2).replace('.', ',');
+  const lines = [['Data', 'Tipo', 'Categoria', 'Descrizione', 'Importo', 'Ricorrente'].join(';'),
+    ...rows.map((x) => [x.date.split('-').reverse().join('/'), x.type === 'in' ? 'Entrata' : 'Uscita', cell(cat(x.cat).name), cell(x.note), (x.type === 'in' ? '' : '-') + num(x.amount), x.recId ? 'sì' : ''].join(';'))];
+  const text = '﻿' + lines.join('\r\n');
+  const file = new File([text], name + '.csv', { type: 'text/csv' });
+  closeSheet();
+  // sul telefono: menu "Condividi" (WhatsApp, Drive, email…), altrimenti download
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  downloadFile(text, name + '.csv', 'text/csv');
+  toast(`📤 ${rows.length} movimenti esportati`);
+}
+$('#btn-export').addEventListener('click', openExport);
+$('#btn-presets').addEventListener('click', openPresets);
 
 /* ---------- Avvio ---------- */
 updateCasaBadges();
