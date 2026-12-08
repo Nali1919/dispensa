@@ -654,9 +654,9 @@ let savedRecipes = store.get('savedRecipes', []);
 
 class GeminiError extends Error {}
 
-async function geminiFetch(path, key, body) {
-  // oltre 40 secondi senza risposta si considera il modello sovraccarico
-  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 40000);
+async function geminiFetch(path, key, body, timeoutMs = 40000) {
+  // troppo tempo senza risposta: si considera il modello sovraccarico
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let r;
   try {
     r = await fetch(GEMINI + path, {
@@ -683,21 +683,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Sceglie i due modelli gratuiti disponibili per questa chiave: Flash (migliore) e Flash-Lite (limite più alto).
 // I nomi cambiano nel tempo, quindi si leggono dall'elenco dei modelli.
 async function geminiModels(key, refresh) {
-  if (!refresh && settings.geminiModels) return settings.geminiModels;
+  if (!refresh && settings.geminiModels?.all) return settings.geminiModels;
   let d;
   try { d = await geminiFetch('models?pageSize=200', key); } catch (e) {
     // se l'elenco non è leggibile ma la chiave è buona, si usano i nomi "sempre aggiornati" di Google
     if (isKeyError(e) || e.status === 403 || e.status === 429 || !e.status) throw e;
-    return { flash: 'gemini-flash-latest', lite: 'gemini-flash-lite-latest' };
+    return { flash: 'gemini-flash-latest', lite: 'gemini-flash-lite-latest', all: ['gemini-flash-lite-latest', 'gemini-flash-latest'] };
   }
-  const names = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+  // tutti i modelli Gemini che generano testo (niente immagini, audio, voce, embedding…)
+  const usable = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map((m) => m.name.replace(/^models\//, ''))
-    .filter((n) => /flash/.test(n) && !/(image|tts|audio|live|thinking|exp|8b|embed)/.test(n));
+    .filter((n) => /^gemini/.test(n) && !/(image|tts|audio|live|thinking|exp|8b|embed|robotics|computer|native)/.test(n));
+  const names = usable.filter((n) => /flash/.test(n));
   const ver = (n) => parseFloat((n.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
   const best = (arr, alias) => (arr.includes(alias) ? alias : (arr.filter((n) => !/preview/.test(n)).sort((a, b) => ver(b) - ver(a))[0] || arr[0] || null));
+  // ordine per l'elenco: Flash-Lite, Flash, poi Pro; dentro ogni gruppo prima gli alias "latest", poi le versioni più nuove, le anteprime in fondo
+  const group = (n) => (/lite/.test(n) ? 0 : /flash/.test(n) ? 1 : 2);
+  const all = usable.sort((a, b) => group(a) - group(b) || /latest/.test(b) - /latest/.test(a) || /preview/.test(a) - /preview/.test(b) || ver(b) - ver(a));
   const m = {
     flash: best(names.filter((n) => !/lite/.test(n)), 'gemini-flash-latest'),
     lite: best(names.filter((n) => /lite/.test(n)), 'gemini-flash-lite-latest'),
+    all,
   };
   if (!m.flash && !m.lite) throw new GeminiError('Nessun modello Gemini disponibile per questa chiave.');
   settings.geminiModels = m; saveSettings();
@@ -706,54 +712,72 @@ async function geminiModels(key, refresh) {
 
 // Contatore giornaliero (indicativo, sul dispositivo) e stato "esaurito per oggi" di ciascun modello
 function isoDate(d) { return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); }
+// u.counts = richieste riuscite per modello, u.out = modelli col limite giornaliero esaurito
 function geminiUsage() {
   const day = isoDate(new Date());
   const u = store.get('geminiUsage');
-  return u && u.day === day ? u : { day, flash: 0, lite: 0, flashOut: false, liteOut: false };
+  return u && u.day === day && u.counts ? u : { day, counts: {}, out: {} };
 }
 function saveUsage(u) { store.set('geminiUsage', u); renderUsage(); }
+const modelLabel = (n) => n.replace(/^gemini-/, '').replace(/-latest$/, '').replace(/-/g, ' ').replace(/\bflash\b/, 'Flash').replace(/\blite\b/, 'Lite').replace(/\bpro\b/, 'Pro') + (/-latest$/.test(n) ? ' (ultima versione)' : '');
 function renderUsage() {
   const el = $('#s-usage'); if (!el) return;
   const u = geminiUsage();
-  el.textContent = `Richieste Gemini oggi: Flash ${u.flash}${u.flashOut ? ' (esaurito)' : ''} · Flash-Lite ${u.lite}${u.liteOut ? ' (esaurito)' : ''}. Conteggio indicativo, si azzera ogni giorno.`;
+  const parts = Object.entries(u.counts).map(([m, n]) => `${modelLabel(m)} ${n}${u.out[m] ? ' (esaurito)' : ''}`);
+  Object.keys(u.out).filter((m) => !(m in u.counts)).forEach((m) => parts.push(`${modelLabel(m)} esaurito`));
+  el.textContent = `Richieste Gemini oggi: ${parts.length ? parts.join(' · ') : 'nessuna'}. Conteggio indicativo, si azzera ogni giorno.`;
 }
 function isKeyError(e) { return e.reason === 'API_KEY_INVALID' || /API key (not valid|expired|invalid)/i.test(e.message || ''); }
 function isDailyQuota(e) { return /PerDay|per day|daily/i.test(e.message + ' ' + JSON.stringify(e.details || [])); }
 
-// Una richiesta a Gemini: prova Flash, se il limite è raggiunto passa da sola a Flash-Lite (entrambi gratuiti)
+// Ordine dei modelli da provare: quello scelto nelle impostazioni (se c'è), poi
+// solo testo → prima Flash-Lite (veloce, limite alto); con foto → prima Flash (legge meglio);
+// poi gli altri modelli Flash disponibili come riserva se i primi sono sovraccarichi.
+function modelChain(models, hasImage) {
+  const pref = settings.geminiPreferred;
+  const base = hasImage ? [models.flash, models.lite] : [models.lite, models.flash];
+  const spare = (models.all || []).filter((n) => /flash/.test(n));
+  const chain = [...new Set([pref, ...base, ...spare].filter(Boolean))];
+  return chain.slice(0, 5);
+}
+
+// Una richiesta a Gemini, con passaggio automatico ad altri modelli gratuiti se uno è sovraccarico o esaurito
 async function geminiGenerate(body) {
   const key = cleanKey(settings.geminiKey);
   if (!key) { const e = new GeminiError('Chiave mancante'); e.reason = 'NOKEY'; throw e; }
-  let models = await geminiModels(key), refreshed = false, lastErr = null;
+  let models = await geminiModels(key), refreshed = false, lastErr = null, overloaded = 0;
   const u = geminiUsage();
-  // solo testo: prima Flash-Lite (risponde in 1-2 s e ha un limite alto); con foto: prima Flash (legge meglio)
   const hasImage = (body.contents || []).some((c) => (c.parts || []).some((p) => p.inlineData));
-  const order = hasImage ? ['flash', 'lite'] : ['lite', 'flash'];
-  const tiers = () => order.map((t) => [t, models[t]]).filter(([t, m]) => m && !u[t + 'Out']);
-  for (let list = tiers(), i = 0; i < list.length; i++) {
-    const [tier, model] = list[i];
-    for (let attempt = 0; attempt < 3; attempt++) {
+  const chain = () => modelChain(models, hasImage).filter((m) => !u.out[m]);
+  const deadline = Date.now() + 75000; // oltre questo tempo totale si smette di provare altri modelli
+  for (let list = chain(), i = 0; i < list.length; i++) {
+    const model = list[i], last = i === list.length - 1;
+    // il primo modello ha più tempo; le riserve meno, così il totale resta ragionevole
+    const timeout = Math.max(8000, Math.min(i === 0 ? 35000 : 20000, deadline - Date.now()));
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const d = await geminiFetch(`models/${model}:generateContent`, key, body);
-        u[tier]++; saveUsage(u);
+        const d = await geminiFetch(`models/${model}:generateContent`, key, body, timeout);
+        u.counts[model] = (u.counts[model] || 0) + 1; saveUsage(u);
         return d;
       } catch (e) {
-        lastErr = e;
-        if (e.status === 404 && !refreshed) { refreshed = true; models = await geminiModels(key, true); list = tiers(); i = -1; break; }
-        if (e.status === 429) { if (isDailyQuota(e)) { u[tier + 'Out'] = true; saveUsage(u); } break; } // passa al modello successivo
+        lastErr = e; e.model = model;
+        if (e.status === 404 && !refreshed) { refreshed = true; models = await geminiModels(key, true); list = chain(); i = -1; break; }
+        if (e.status === 404) break; // modello sparito: si prova il prossimo
+        if (e.status === 429) { if (isDailyQuota(e)) { u.out[model] = true; saveUsage(u); } break; }
         if (e.status >= 500) {
-          // sovraccarico: se c'è l'altro modello si passa subito a quello, altrimenti si riprova una volta
-          if (i < list.length - 1) break;
+          overloaded++;
+          if (!last && Date.now() < deadline - 5000) break; // sovraccarico: subito il prossimo modello
           if (attempt < 1 && e.reason !== 'TIMEOUT') { await sleep(1500); continue; }
-          throw e;
+          e.reason = e.reason || 'OVERLOADED'; e.overloaded = overloaded; throw e;
         }
-        // un modello che rifiuta la richiesta (non la chiave) non deve bloccare: si prova l'altro
-        if ([400, 401, 403].includes(e.status) && !isKeyError(e) && i < list.length - 1) break;
+        // un modello che rifiuta la richiesta (non la chiave) non deve bloccare: si prova il prossimo
+        if ([400, 401, 403].includes(e.status) && !isKeyError(e) && !last) break;
         throw e;
       }
     }
+    if (Date.now() > deadline) break;
   }
-  if (lastErr && !(lastErr.status === 429 && isDailyQuota(lastErr))) throw lastErr;
+  if (lastErr && !(lastErr.status === 429 && isDailyQuota(lastErr))) { lastErr.overloaded = overloaded; throw lastErr; }
   const e = new GeminiError('Limite giornaliero esaurito'); e.status = 429; e.reason = 'DAILY_OUT'; throw e;
 }
 
@@ -1068,10 +1092,11 @@ function geminiErrorText(e) {
   if (e.reason === 'NOKEY') return 'Inserisci la chiave gratuita di Gemini nelle impostazioni ⚙️.';
   if (isKeyError(e) && keyLostDot(settings.geminiKey)) return KEY_DOT_MSG.replace('qui.', 'nelle impostazioni ⚙️.');
   if (isKeyError(e)) return `La chiave Gemini non è accettata da Google (${e.message}). Apri le impostazioni ⚙️ e usa "Prova la chiave".`;
-  if (e.reason === 'DAILY_OUT') return 'Limite gratuito di oggi esaurito su entrambi i modelli. Riprova domani (nessun costo).';
+  if (e.reason === 'DAILY_OUT') return 'Limite gratuito di oggi esaurito su tutti i modelli disponibili. Riprova domani (nessun costo).';
+  if (e.status >= 500 && e.overloaded > 1) return `Gemini è sovraccarico: ho provato ${e.overloaded} modelli e nessuno ha risposto. Riprova tra un minuto, oppure scegli un altro modello in ⚙️ Impostazioni.`;
   if (e.status === 429) return 'Troppe richieste ravvicinate: aspetta un minuto e riprova.';
   if (e.status === 403) return 'Gemini ha rifiutato la richiesta: verifica che la chiave sia attiva su aistudio.google.com.';
-  if (e.status >= 500) return 'Gemini è sovraccarico in questo momento, riprova tra poco.';
+  if (e.status >= 500) return 'Gemini è sovraccarico in questo momento: riprova tra poco, oppure scegli un altro modello in ⚙️ Impostazioni.';
   return 'Errore Gemini: ' + e.message;
 }
 
@@ -1473,7 +1498,7 @@ $('#btn-settings').addEventListener('click', openSettings);
 function openSettings() {
   $('#s-gemini').value = settings.geminiKey || '';
   $('#s-basics').checked = settings.basics; $('#s-email').value = settings.email;
-  renderUsage();
+  renderUsage(); renderModelSelect();
   $('#settings').hidden = false; $('#sheet-backdrop').hidden = false;
 }
 // Toglie spazi e caratteri invisibili che il copia-incolla dal telefono può aggiungere
@@ -1504,7 +1529,8 @@ $('#s-test').addEventListener('click', async () => {
   try {
     if (key !== settings.geminiKey) settings.geminiModels = null;
     const m = await geminiModels(key, true);
-    lines.push(`✅ Chiave accettata da Google. Modelli: ${esc(m.flash || '—')} / ${esc(m.lite || '—')}`); show();
+    lines.push(`✅ Chiave accettata da Google. ${m.all?.length || 0} modelli disponibili (principali: ${esc(m.lite || '—')} / ${esc(m.flash || '—')})`); show();
+    renderModelSelect();
     let ok = false;
     for (const model of [m.flash, m.lite].filter(Boolean)) {
       try {
@@ -1523,6 +1549,31 @@ $('#s-test').addEventListener('click', async () => {
     else if (e.status === 403) lines.push('<b>La chiave esiste ma non è abilitata per Gemini: creala da aistudio.google.com/apikey (non dalla console Google Cloud).</b>');
   }
   show(); btn.disabled = false;
+});
+// Scelta manuale del modello: l'elenco viene dai modelli disponibili per la chiave
+function renderModelSelect() {
+  const sel = $('#s-model'), all = settings.geminiModels?.all || [];
+  const pref = settings.geminiPreferred || '';
+  const u = geminiUsage();
+  const note = (n) => (/pro/.test(n) ? ' · limite gratuito basso' : /lite/.test(n) ? ' · veloce, limite alto' : /flash/.test(n) ? ' · più preciso' : '') + (/preview/.test(n) ? ' · anteprima' : '') + (u.out[n] ? ' · esaurito oggi' : '');
+  const list = pref && !all.includes(pref) ? [pref, ...all] : all;
+  sel.innerHTML = '<option value="">Automatico (consigliato)</option>' + list.map((n) => `<option value="${esc(n)}">${esc(modelLabel(n) + note(n))}</option>`).join('');
+  sel.value = pref;
+  $('#s-model-hint').textContent = all.length
+    ? 'In automatico l\'app usa il modello più veloce e, se è sovraccarico, prova da sola gli altri. Se ne scegli uno, prova sempre prima quello (e poi gli altri come riserva).'
+    : 'Premi ↻ (o "Prova la chiave") per caricare i modelli disponibili per la tua chiave.';
+}
+$('#s-model').addEventListener('change', (e) => {
+  settings.geminiPreferred = e.target.value || null; saveSettings();
+  toast(e.target.value ? `Modello preferito: ${modelLabel(e.target.value)}` : 'Modello: automatico');
+});
+$('#s-model-refresh').addEventListener('click', async (e) => {
+  const key = cleanKey($('#s-gemini').value) || cleanKey(settings.geminiKey);
+  if (!key) { $('#s-model-hint').textContent = 'Incolla prima la chiave qui sopra.'; return; }
+  e.target.disabled = true; $('#s-model-hint').textContent = 'Carico i modelli…';
+  try { await geminiModels(key, true); renderModelSelect(); toast(`${settings.geminiModels.all.length} modelli disponibili`); }
+  catch (err) { $('#s-model-hint').textContent = geminiErrorText(err); }
+  finally { e.target.disabled = false; }
 });
 $('#s-close').addEventListener('click', () => {
   const raw = $('#s-gemini').value;

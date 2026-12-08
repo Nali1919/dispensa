@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Casa Smart">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261207b">
+  <link rel="stylesheet" href="style.css?v=20261208b">
 </head>
 <body>
   <header class="topbar">
@@ -263,6 +263,13 @@
     </label>
     <button type="button" class="btn secondary" id="s-test">🔌 Prova la chiave</button>
     <div id="s-test-out" class="muted small" style="margin-top:6px;word-break:break-word"></div>
+    <label>Modello Gemini
+      <div class="row" style="margin-top:4px">
+        <select id="s-model" class="grow" style="margin:0"><option value="">Automatico (consigliato)</option></select>
+        <button type="button" class="btn secondary" id="s-model-refresh" aria-label="Aggiorna l'elenco dei modelli">↻</button>
+      </div>
+    </label>
+    <p class="muted small" id="s-model-hint">In automatico l'app usa il modello più veloce e, se è sovraccarico, prova da sola gli altri. Scegline uno se vuoi che provi sempre prima quello.</p>
     <p id="s-usage" class="muted small"></p>
     <label>Email per il traduttore MyMemory <span class="muted small">(facoltativa: alza il limite gratuito da 5.000 a 50.000 caratteri al giorno)</span>
       <input id="s-email" type="email" placeholder="nome@esempio.it" autocomplete="email">
@@ -290,8 +297,8 @@
   </nav>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-  <script src="data.js?v=20261207b"></script>
-  <script src="app.js?v=20261207b"></script>
-  <script src="casa.js?v=20261207b"></script>
+  <script src="data.js?v=20261208b"></script>
+  <script src="app.js?v=20261208b"></script>
+  <script src="casa.js?v=20261208b"></script>
 </body>
 </html>
