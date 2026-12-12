@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Casa Smart">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261212a">
+  <link rel="stylesheet" href="style.css?v=20261212b">
 </head>
 <body>
   <header class="topbar">
@@ -27,7 +27,10 @@
         <h2>✨ Scrivi cosa devi fare o cosa hai speso</h2>
         <form id="nl-form">
           <textarea id="nl-input" rows="2" placeholder="Es. dentista giovedì alle 15 · benzina 50 euro · bolletta luce 80 € ogni 2 mesi, scade il 20"></textarea>
-          <button class="btn primary full" type="submit" id="nl-btn" style="margin-top:8px">✨ Aggiungi</button>
+          <div class="row" style="margin-top:8px">
+            <button type="button" class="btn secondary mic" data-mic="nl-input" data-mic-submit="nl-form" aria-label="Detta a voce">🎤</button>
+            <button class="btn primary grow" type="submit" id="nl-btn">✨ Aggiungi</button>
+          </div>
         </form>
         <button type="button" class="btn secondary full" data-casa-photo style="margin-top:8px">📸 Foto di scontrino o bolletta</button>
         <p id="nl-status" class="muted small"></p>
@@ -87,6 +90,17 @@
     <!-- AGGIUNGI -->
     <section id="view-add" class="view">
       <div class="card">
+        <h2>🎤 Dillo a voce</h2>
+        <p class="muted">Tocca 🎤 e di' cosa hai comprato, es. "6 uova che scadono il 20, latte e 2 pacchi di pasta". Puoi anche scriverlo.</p>
+        <form id="voice-form" class="row" autocomplete="off">
+          <input id="voice-input" placeholder="Cosa hai comprato?">
+          <button type="button" class="btn secondary mic" data-mic="voice-input" data-mic-submit="voice-form" aria-label="Detta a voce">🎤</button>
+          <button class="btn primary" type="submit">Aggiungi</button>
+        </form>
+        <p id="voice-status" class="muted small"></p>
+      </div>
+
+      <div class="card">
         <h2>🧾 Fotografa lo scontrino</h2>
         <p class="muted">Aggiungi tutta la spesa in un colpo. Se lo scontrino è lungo, fai più foto.</p>
         <input type="file" id="receipt-file" accept="image/*" multiple hidden>
@@ -143,10 +157,26 @@
           </label>
           <label class="check"><input type="checkbox" id="ai-only"> Solo ciò che ho</label>
         </div>
-        <button class="btn primary full" id="btn-ai" style="margin-top:12px">✨ Chiedi allo chef</button>
+        <div class="row" style="margin-top:12px">
+          <button type="button" class="btn secondary mic" data-mic="ai-prompt" data-mic-click="btn-ai" aria-label="Chiedi a voce">🎤</button>
+          <button class="btn primary grow" id="btn-ai">✨ Chiedi allo chef</button>
+        </div>
         <p id="ai-status" class="muted small"></p>
         <div id="ai-ideas"></div>
         <div id="ai-saved"></div>
+      </div>
+
+      <div class="card">
+        <h2>📅 Menu della settimana</h2>
+        <p class="muted">Lo chef pianifica le cene dei prossimi giorni partendo da ciò che scade prima, e ti prepara un'unica lista della spesa.</p>
+        <div class="row">
+          <label class="check">Sere
+            <select id="menu-days"><option>3</option><option selected>5</option><option>7</option></select>
+          </label>
+          <button type="button" class="btn primary grow" id="btn-menu">📅 Prepara il menu</button>
+        </div>
+        <p id="menu-status" class="muted small"></p>
+        <div id="menu-body"></div>
       </div>
 
       <div class="card">
@@ -175,9 +205,11 @@
         <h2>🛒 Lista della spesa</h2>
         <form id="shop-form" class="row">
           <input id="shop-input" placeholder="Aggiungi (es. carta forno, latte)" autocomplete="off">
+          <button type="button" class="btn secondary mic" data-mic="shop-input" data-mic-submit="shop-form" aria-label="Detta a voce">🎤</button>
           <button class="btn primary" type="submit">Aggiungi</button>
         </form>
       </div>
+      <div id="shop-suggest"></div>
       <div id="shop-list"></div>
       <div class="row wrap" id="shop-actions">
         <button class="btn secondary" id="shop-share">📤 Condividi</button>
@@ -271,6 +303,15 @@
     </label>
     <p class="muted small" id="s-model-hint">In automatico l'app usa il modello più veloce e, se è sovraccarico, prova da sola gli altri. Scegline uno se vuoi che provi sempre prima quello.</p>
     <p id="s-usage" class="muted small"></p>
+    <div class="set-block">
+      <b>🔔 Avvisi sul telefono</b>
+      <p id="s-notify-info" class="muted small" style="margin:4px 0 8px"></p>
+      <div class="row wrap">
+        <button type="button" class="btn secondary" id="s-notify" hidden>🔔 Attiva avvisi</button>
+        <button type="button" class="btn secondary" id="s-notify-test" hidden>Prova avviso</button>
+        <button type="button" class="btn secondary" id="s-notify-off" hidden>Disattiva</button>
+      </div>
+    </div>
     <label>Email per il traduttore MyMemory <span class="muted small">(facoltativa: alza il limite gratuito da 5.000 a 50.000 caratteri al giorno)</span>
       <input id="s-email" type="email" placeholder="nome@esempio.it" autocomplete="email">
     </label>
@@ -297,8 +338,10 @@
   </nav>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-  <script src="data.js?v=20261212a"></script>
-  <script src="app.js?v=20261212a"></script>
-  <script src="casa.js?v=20261212a"></script>
+  <script src="data.js?v=20261212b"></script>
+  <script src="app.js?v=20261212b"></script>
+  <script src="casa.js?v=20261212b"></script>
+  <script src="alerts.js?v=20261212b"></script>
+  <script src="extra.js?v=20261212b"></script>
 </body>
 </html>

@@ -338,3 +338,34 @@ label.check select { width: auto; margin: 0; padding: 6px 8px; }
 .cmp-row .up { color: var(--warn); font-weight: 600; white-space: nowrap; }
 .cmp-row .down { color: var(--primary); font-weight: 600; white-space: nowrap; }
 .cmp-row small { font-weight: 400; }
+
+/* ---- L'ho cucinata: quanto hai usato ---- */
+.use-row { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.use-name { font-weight: 600; margin-bottom: 6px; }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.seg-opt { position: relative; }
+.seg-opt input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; pointer-events: none; }
+.seg-opt span { display: inline-block; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); font-size: .88rem; cursor: pointer; }
+.seg-opt input:checked + span { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); font-weight: 600; }
+.seg-opt input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* ---- Spesa per reparto e suggerimenti ---- */
+.aisle { font-size: .8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 12px 4px 6px; }
+.chip.sug { display: inline-flex; align-items: center; gap: 2px; padding: 0; overflow: hidden; }
+.chip.sug button { background: none; border: 0; color: inherit; font: inherit; padding: 6px 4px 6px 12px; cursor: pointer; }
+.chip.sug button.x { padding: 6px 10px 6px 4px; color: var(--muted); }
+.chip.sug small { color: var(--muted); }
+
+/* ---- Menu della settimana ---- */
+.menu-day { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.menu-day.past { opacity: .5; }
+.md-day { flex: none; width: 58px; font-weight: 700; font-size: .85rem; color: var(--primary); text-transform: capitalize; }
+.md-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.md-main .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.menu-day .btn { flex: none; padding-left: 10px; padding-right: 10px; }
+
+/* ---- Voce e avvisi ---- */
+.btn.mic { flex: none; min-width: 48px; }
+.btn.mic.listening { background: #c0392b; border-color: #c0392b; color: #fff; animation: micPulse 1s ease-in-out infinite; }
+@keyframes micPulse { 50% { box-shadow: 0 0 0 6px rgba(192, 57, 43, .25); } }
+.set-block { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }

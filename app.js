@@ -105,7 +105,7 @@ function renderPantry() {
     const meta = f ? (f.it === p.name ? f.c : esc(f.it)) : '<span style="color:var(--warn)">altro (solo "Chiedi una ricetta")</span>';
     return `<div class="item" data-id="${p.id}">
       <div class="thumb">${thumb}</div>
-      <div class="info" data-edit="${p.id}"><div class="name">${esc(p.name)}</div><div class="meta">${meta}${expBadge(p.exp)}</div></div>
+      <div class="info" data-edit="${p.id}"><div class="name">${esc(p.name)}</div><div class="meta">${meta}${expBadge(p.exp)}${p.opened ? '<span class="badge warn">aperto</span>' : ''}</div></div>
       <div class="stepper"><button data-dec="${p.id}" aria-label="Meno">−</button><b>${p.qty}</b><button data-inc="${p.id}" aria-label="Più">+</button></div>
     </div>`;
   };
@@ -253,7 +253,7 @@ $('#item-form').addEventListener('submit', (e) => {
   const wasNew = !sheetCtx.item;
   let ticked = [];
   if (!wasNew) Object.assign(sheetCtx.item, data);
-  else { pantry.push({ id: newId(), ...data, ...sheetCtx.extra, added: Date.now() }); ticked = markBought(data); }
+  else { pantry.push({ id: newId(), ...data, ...sheetCtx.extra, added: Date.now() }); ticked = markBought(data); logPurchase(data); }
   savePantry(); closeSheet();
   toast(wasNew ? `✅ ${data.name} aggiunto${ticked.length ? ' · spuntato dalla lista della spesa' : ''}` : 'Modifiche salvate');
 });
@@ -639,16 +639,35 @@ function cooked(r) {
   r.ings.forEach((x) => (byName[x.name.toLowerCase()] || []).forEach((p) => used.add(p)));
   consumeItems(used);
 }
+// "L'ho cucinata": per ogni prodotto si sceglie quanto è stato usato
 function consumeItems(used) {
   if (!used.size) { toast('Nessun prodotto della dispensa da aggiornare'); return; }
-  const names = [...used].map((p) => `• ${p.name} (${p.qty})`).join('\n');
-  if (!confirm(`Scalo 1 unità da questi prodotti?\n\n${names}\n\nQuelli a quantità 1 verranno tolti.`)) return;
-  used.forEach((p) => { p.qty -= 1; });
-  const finished = pantry.filter((p) => p.qty <= 0);
-  pantry = pantry.filter((p) => p.qty > 0);
-  savePantry(); closeRecipe();
-  if (finished.length && confirm(`Finiti: ${finished.map((p) => p.name).join(', ')}.\nAggiungerli alla lista della spesa?`)) addToShopping(finished.map((p) => p.name));
-  toast('Dispensa aggiornata. Buon appetito! 😋');
+  const items = [...used];
+  const opt = (p, v, label, on) => `<label class="seg-opt"><input type="radio" name="u-${p.id}" value="${v}" ${on ? 'checked' : ''}><span>${label}</span></label>`;
+  openCSheet(`
+    <h2>🍽️ Quanto hai usato?</h2>
+    <p class="muted small">Scegli per ogni prodotto. "Un po'" lo lascia in dispensa segnato come aperto.</p>
+    ${items.map((p) => `<div class="use-row">
+      <div class="use-name">${esc(p.name)} <span class="muted small">· ne hai ${p.qty}</span></div>
+      <div class="seg">${opt(p, 'none', 'Niente')}${opt(p, 'part', "Un po'", p.qty === 1)}${p.qty > 1 ? opt(p, 'one', '−1', true) : ''}${opt(p, 'all', p.qty > 1 ? 'Tutto' : 'Finito')}</div>
+    </div>`).join('')}
+    <label class="check" style="margin-top:10px"><input type="checkbox" name="toshop" checked> Metti i prodotti finiti nella lista della spesa</label>
+    ${sheetButtons(false, 'Aggiorna dispensa')}`, {
+    submit(form) {
+      const finished = [];
+      items.forEach((p) => {
+        const v = form.elements['u-' + p.id]?.value || 'none';
+        if (v === 'part') p.opened = p.opened || new Date().toISOString().slice(0, 10);
+        if (v === 'one') { p.qty -= 1; p.opened = null; }
+        if (v === 'all') p.qty = 0;
+        if (p.qty <= 0) finished.push(p);
+      });
+      pantry = pantry.filter((p) => p.qty > 0);
+      savePantry(); closeRecipe();
+      const n = finished.length && form.elements.toshop.checked ? addToShopping(finished.map((p) => p.name), 'finito') : 0;
+      setTimeout(() => toast(`Dispensa aggiornata${n ? ` · ${n} in lista della spesa` : ''}. Buon appetito! 😋`, 3000), 50);
+    },
+  });
 }
 
 /* ================= Ricette su richiesta (Google Gemini) ================= */
@@ -890,7 +909,7 @@ const AI_SCHEMA = {
   required: ['titolo', 'descrizione', 'porzioni', 'tempo_minuti', 'difficolta', 'ingredienti', 'passaggi', 'nutrizione'],
 };
 
-function buildPrompt(request, people, onlyOwned) {
+function buildPrompt(request, people, onlyOwned, buyRule) {
   const lines = pantry.map((p, i) => {
     const d = daysLeft(p.exp);
     const exp = d == null ? '' : d < 0 ? ', SCADUTO' : d === 0 ? ', scade OGGI' : d <= 3 ? `, scade tra ${d} giorni` : '';
@@ -905,7 +924,7 @@ function buildPrompt(request, people, onlyOwned) {
     `Persone: ${people}.`,
     onlyOwned
       ? 'VINCOLO: usa SOLO ingredienti della dispensa e quelli di base. Nessun ingrediente da comprare.'
-      : 'Puoi aggiungere al massimo 3 ingredienti da comprare, solo se migliorano davvero il piatto.',
+      : buyRule || 'Puoi aggiungere al massimo 3 ingredienti da comprare, solo se migliorano davvero il piatto.',
     '',
     `RICHIESTA: ${request || 'Proponi tu la ricetta migliore con quello che ho, privilegiando ciò che scade prima.'}`,
   ].join('\n');
@@ -1327,6 +1346,24 @@ function sameThing(a, b) {
 }
 function saveShopping() { store.set('shopping', shopping); renderShopping(); }
 
+// storico acquisti (per i suggerimenti "ti serve di nuovo?"): chiave -> {name, foodId, n, last}
+let buyLog = store.get('buyLog', null);
+const buyKey = (x) => x.foodId || 'n:' + norm(x.name);
+function logPurchase(item) {
+  const k = buyKey(item), e = (buyLog[k] ||= { name: item.name, foodId: item.foodId || null, n: 0, last: 0 });
+  e.n++; e.last = Date.now(); e.name = item.name; delete e.hidden;
+  store.set('buyLog', buyLog);
+}
+if (!buyLog) { buyLog = {}; pantry.forEach((p) => { buyLog[buyKey(p)] = { name: p.name, foodId: p.foodId || null, n: 1, last: p.added || Date.now() }; }); store.set('buyLog', buyLog); }
+function shopSuggestions() {
+  const todo = shopping.filter((s) => !s.done);
+  return Object.entries(buyLog)
+    .filter(([, e]) => !e.hidden && !pantry.some((p) => sameThing(p, e)) && !todo.some((s) => sameThing(s, e)))
+    .sort(([, a], [, b]) => b.n - a.n || b.last - a.last).slice(0, 10);
+}
+const AISLES = ['Frutta', 'Verdura', 'Pesce', 'Carne', 'Salumi', 'Latticini e uova', 'Colazione e snack', 'Dispensa', 'Condimenti e spezie', 'Frutta secca', 'Bevande', 'Surgelati'];
+const AISLE_EMOJI = { Frutta: '🍎', Verdura: '🥦', Pesce: '🐟', Carne: '🥩', Salumi: '🥓', 'Latticini e uova': '🧀', 'Colazione e snack': '🥐', Dispensa: '🥫', 'Condimenti e spezie': '🧂', 'Frutta secca': '🥜', Bevande: '🥤', Surgelati: '🧊', Altro: '🛒' };
+
 // aggiunge nomi alla lista (salta quelli già presenti e non spuntati); restituisce quanti ne ha aggiunti
 function addToShopping(names, from) {
   let added = 0;
@@ -1362,12 +1399,27 @@ function renderShopping() {
   };
   $('#shop-list').innerHTML = !shopping.length
     ? `<div class="empty"><div class="big-emoji">🛒</div><p>La lista è vuota.<br>Aggiungi voci qui sopra o dagli ingredienti mancanti di una ricetta.</p></div>`
-    : (todo.length ? `<div class="group-title">Da comprare (${todo.length})</div>${todo.map(row).join('')}` : '<p class="muted" style="text-align:center">Hai preso tutto! 🎉</p>') +
+    : (todo.length ? `<div class="group-title">Da comprare (${todo.length})</div>${aisleGroups(todo).map(([a, list]) => `<div class="aisle">${AISLE_EMOJI[a] || '🛒'} ${esc(a)}</div>${list.map(row).join('')}`).join('')}` : '<p class="muted" style="text-align:center">Hai preso tutto! 🎉</p>') +
       (done.length ? `<div class="group-title">Nel carrello (${done.length})</div>${done.map(row).join('')}` : '');
   $('#shop-actions').hidden = !shopping.length;
   $('#shop-to-pantry').hidden = !done.length;
   $('#shop-clear').hidden = !done.length;
+  const sug = shopSuggestions();
+  $('#shop-suggest').innerHTML = sug.length ? `<div class="card"><h2 style="font-size:1rem">🔁 Ti serve di nuovo?</h2>
+    <p class="muted small" style="margin-top:0">Cose che compri e che ora non hai. Tocca per aggiungerle, ✕ per non vederle più.</p>
+    <div class="chips">${sug.map(([k, e]) => `<span class="chip sug"><button type="button" data-sug="${esc(k)}">${FOOD_BY_ID[e.foodId]?.e || '🛒'} ${esc(e.name)}${e.n > 1 ? ` <small>×${e.n}</small>` : ''}</button><button type="button" class="x" data-sug-hide="${esc(k)}" aria-label="Non suggerire">✕</button></span>`).join('')}</div></div>` : '';
 }
+// raggruppa per reparto, nell'ordine in cui si gira il supermercato
+function aisleGroups(list) {
+  const g = {};
+  list.forEach((s) => { const a = FOOD_BY_ID[s.foodId]?.c || 'Altro'; (g[a] ||= []).push(s); });
+  return [...AISLES, 'Altro'].filter((a) => g[a]).map((a) => [a, g[a]]);
+}
+$('#shop-suggest').addEventListener('click', (e) => {
+  const add = e.target.closest('[data-sug]'), hide = e.target.closest('[data-sug-hide]');
+  if (add) { const x = buyLog[add.dataset.sug]; if (x) { addToShopping([x.name], 'di solito lo compri'); toast(`🛒 ${x.name} in lista`); } }
+  if (hide) { const x = buyLog[hide.dataset.sugHide]; if (x) { x.hidden = true; store.set('buyLog', buyLog); renderShopping(); } }
+});
 $('#shop-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const v = $('#shop-input').value.trim(); if (!v) return;
@@ -1387,7 +1439,7 @@ $('#shop-clear').addEventListener('click', () => { shopping = shopping.filter((s
 $('#shop-share').addEventListener('click', async () => {
   const todo = shopping.filter((s) => !s.done);
   if (!todo.length) { toast('Niente da comprare'); return; }
-  const text = '🛒 Lista della spesa\n' + todo.map((s) => '• ' + s.name).join('\n');
+  const text = '🛒 Lista della spesa\n' + aisleGroups(todo).map(([a, l]) => `\n${AISLE_EMOJI[a] || ''} ${a}\n` + l.map((s) => '• ' + s.name).join('\n')).join('\n');
   try {
     if (navigator.share) await navigator.share({ title: 'Lista della spesa', text });
     else { await navigator.clipboard.writeText(text); toast('Lista copiata: incollala dove vuoi'); }
@@ -1447,7 +1499,7 @@ $('#bulk-save').addEventListener('click', () => {
   let ticked = 0;
   for (const r of rows) {
     const item = { id: newId(), name: r.name.trim(), foodId: r.foodId || null, qty: r.qty, exp: r.exp || null, added: Date.now() };
-    pantry.push(item);
+    pantry.push(item); logPurchase(item);
     ticked += markBought(item).length;
   }
   savePantry(); onSaved?.(rows); closeSheet();
@@ -1637,7 +1689,7 @@ $('#s-close').addEventListener('click', () => {
   saveSettings(); quotaHit = false; closeSheet(); lastSearchVersion = -1;
 });
 $('#s-export').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify({ version: 4, pantry, savedRecipes, shopping, casa: typeof casaExport === 'function' ? casaExport() : undefined }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ version: 5, pantry, savedRecipes, shopping, buyLog, weekMenu: store.get('weekMenu', null), casa: typeof casaExport === 'function' ? casaExport() : undefined }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `dispensa-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -1650,6 +1702,8 @@ $('#s-import').addEventListener('change', async (e) => {
     if (!confirm(`Ripristinare il backup? Sostituisce i dati attuali (${d.pantry.length} prodotti in dispensa${d.casa ? `, ${(d.casa.tx || []).length} movimenti, ${(d.casa.rem || []).length} promemoria` : ''}).`)) return;
     pantry = d.pantry.filter((p) => p && p.id && p.name); savePantry();
     if (Array.isArray(d.savedRecipes)) { savedRecipes = d.savedRecipes.filter((s) => s?.rec?.titolo); store.set('savedRecipes', savedRecipes); renderSaved(); }
+    if (d.buyLog && typeof d.buyLog === 'object') { buyLog = d.buyLog; store.set('buyLog', buyLog); }
+    if (d.weekMenu?.giorni) store.set('weekMenu', d.weekMenu);
     if (Array.isArray(d.shopping)) { shopping = d.shopping.filter((s) => s && s.id && s.name); saveShopping(); }
     if (d.casa && typeof casaImport === 'function') casaImport(d.casa);
     toast('Backup importato');
