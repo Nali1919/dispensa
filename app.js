@@ -326,7 +326,10 @@ async function lookupBarcode(code) {
   }
   $('#input-code').value = '';
   if (!product) {
-    $('#scan-status').textContent = 'Prodotto non presente in Open Food Facts: inserisci i dati a mano.';
+    const safe = /^\d{6,14}$/.test(code) ? code : '';
+    $('#scan-status').innerHTML = 'Prodotto non presente in Open Food Facts: inserisci i dati a mano.' + (safe
+      ? `<br><a href="https://it.openfoodfacts.org/cgi/product.pl?type=search_or_add&action=process&code=${safe}" target="_blank" rel="noopener">➕ Aggiungilo a Open Food Facts</a> <span class="muted small">(account gratuito, servono le foto di fronte, ingredienti e valori nutrizionali)</span>`
+      : '');
     openSheet({ prefill: { code, sub: `Codice ${code} non trovato: scegli tu l'alimento` } });
     return;
   }
@@ -912,19 +915,62 @@ const AI_SYSTEM = `Sei uno chef casalingo italiano esperto. Crei ricette realist
 Regole:
 - Usa per quanto possibile gli ingredienti della dispensa, dando priorità a quelli che scadono prima. Non usare prodotti scaduti.
 - Per ogni ingrediente indica "stato": "dispensa" se viene dalla dispensa (e metti in "rif_dispensa" il numero tra parentesi quadre), "base" per gli ingredienti sempre disponibili, "da_comprare" per tutto il resto.
-- Non dichiarare mai "dispensa" un ingrediente che non è nell'elenco.
+- Non dichiarare mai "dispensa" un ingrediente che non è nell'elenco. Uova, burro, aglio, cipolla, farina, zucchero, latte, formaggi, erbe e spezie NON sono "base": se non sono in dispensa sono "da_comprare".
 - Passaggi chiari e numerabili, uno per elemento, senza numerazione nel testo.
 - "consiglio": un suggerimento breve (variante, conservazione o abbinamento).
 - "nutrizione": stima realistica per UNA porzione (kcal, proteine, carboidrati, grassi in grammi), calcolata dalle quantità degli ingredienti, olio compreso.
 - Se la richiesta non riguarda la cucina, proponi comunque una ricetta adatta alla dispensa.`;
 
-// collega gli ingredienti agli elementi della dispensa (per "L'ho cucinata")
+/* ---- Verifica locale di "ce l'hai": non ci si fida di quello che dichiara Gemini ---- */
+// parole che descrivono e non distinguono l'ingrediente
+const ING_STOP = new Set(('di del della dello dei degli delle al alla allo ai agli alle con e ed in da per q.b qb un una uno ' +
+  'fresco fresca freschi fresche bio biologico biologica intero intera interi grattugiato grattugiata tritato tritata tritati ' +
+  'macinato macinata extra vergine extravergine grande grandi piccolo piccola piccoli medio media medie corta corti lunga lunghi ' +
+  'tipo qualita classico classica naturale confezione g kg ml cl l pz spicchio spicchi foglie foglia mazzetto cucchiaio cucchiai').split(' '));
+function ingStems(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .split(/[^a-z]+/).filter((w) => w.length >= 3 && !ING_STOP.has(w))
+    .map((w) => (w.length >= 4 ? w.replace(/[aeiou]+$/, '').replace(/([cg])h$/, '$1') : w));
+}
+const BASIC_STEMS = new Set(['sal', 'pep', 'ol', 'acq']);
+function isBasicIng(name) {
+  if (!settings.basics) return false;
+  const w = ingStems(name);
+  return w.length > 0 && BASIC_STEMS.has(w[0]) && w.every((x) => BASIC_STEMS.has(x) || ['ner', 'gross', 'fin', 'oliv', 'marin', 'cald', 'fredd', 'tiepid', 'bollent'].includes(x));
+}
+function pantryStems(p) { return new Set(ingStems(`${p.name} ${FOOD_BY_ID[p.foodId]?.it || ''}`)); }
+// stretto: tutte le parole significative dell'ingrediente si ritrovano nel prodotto ("pomodori secchi" ≠ "pomodori")
+function pantryMatch(name) {
+  const w = ingStems(name); if (!w.length) return null;
+  const p = pantry.find((it) => { const s = pantryStems(it); return w.every((x) => s.has(x)); });
+  return p ? p.id : null;
+}
+// stato verificato di un ingrediente: rif = numero della dispensa indicato da Gemini (può essere sbagliato)
+function checkIngredient(name, rif, snapshot) {
+  if (isBasicIng(name)) return { stato: 'base', pid: null };
+  const id = Number.isInteger(rif) ? snapshot[rif] : null;
+  const ref = id && pantry.find((p) => p.id === id);
+  // il riferimento vale solo se il prodotto indicato ha almeno una parola in comune con l'ingrediente
+  if (ref) { const s = pantryStems(ref); if (ingStems(name).some((x) => s.has(x))) return { stato: 'dispensa', pid: ref.id }; }
+  const pid = pantryMatch(name);
+  return pid ? { stato: 'dispensa', pid } : { stato: 'da_comprare', pid: null };
+}
+
+// cosa manca davvero per un'idea: ingredienti verificati + quelli che Gemini dice di comprare (senza doppioni)
+function ideaMissing(idea, snapshot) {
+  const out = [], seen = new Set();
+  const add = (n) => { const k = ingStems(n).join(' ') || String(n).toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(n); } };
+  (idea.ingredienti || []).forEach((x) => { if (x?.nome && checkIngredient(x.nome, x.rif_dispensa, snapshot).stato === 'da_comprare') add(x.nome); });
+  (idea.da_comprare || []).forEach((n) => { if (n && !isBasicIng(n) && !pantryMatch(n)) add(n); });
+  return out;
+}
+
+// collega gli ingredienti agli elementi della dispensa (per "L'ho cucinata") e corregge gli stati sbagliati
 function linkIngredients(rec, snapshot) {
   if (!Array.isArray(rec?.ingredienti) || !Array.isArray(rec?.passaggi)) throw new GeminiError('risposta incompleta, riprova.');
   rec.ingredienti.forEach((x) => {
-    const id = Number.isInteger(x.rif_dispensa) ? snapshot[x.rif_dispensa] : null;
-    x.pid = id && pantry.some((p) => p.id === id) ? id : null;
-    if (x.stato === 'dispensa' && !x.pid) x.stato = 'da_comprare';
+    const c = checkIngredient(x.nome, x.rif_dispensa, snapshot);
+    x.pid = c.pid; x.stato = c.stato;
     delete x.rif_dispensa;
   });
   rec.creata = Date.now();
@@ -946,11 +992,15 @@ const IDEAS_SCHEMA = {
           descrizione: { type: 'STRING' },
           tempo_minuti: { type: 'INTEGER' },
           difficolta: { type: 'STRING', enum: ['facile', 'media', 'difficile'] },
+          ingredienti: {
+            type: 'ARRAY', minItems: 1,
+            items: { type: 'OBJECT', properties: { nome: { type: 'STRING' }, rif_dispensa: { type: 'INTEGER', nullable: true } }, required: ['nome'] },
+          },
           da_comprare: { type: 'ARRAY', items: { type: 'STRING' } },
           usa_in_scadenza: { type: 'ARRAY', items: { type: 'STRING' } },
           kcal_porzione: { type: 'INTEGER' },
         },
-        required: ['titolo', 'descrizione', 'tempo_minuti', 'difficolta', 'da_comprare', 'kcal_porzione'],
+        required: ['titolo', 'descrizione', 'tempo_minuti', 'difficolta', 'ingredienti', 'da_comprare', 'kcal_porzione'],
       },
     },
   },
@@ -960,6 +1010,7 @@ const IDEAS_SYSTEM = `${AI_SYSTEM}
 Stai conversando con l'utente per decidere cosa cucinare.
 - Se la richiesta è generica ("cosa posso fare stasera", "un'idea per cena", "qualcosa di leggero"), rispondi con modo "idee": 4 proposte DIVERSE tra loro (per tipo di piatto, tempo, ingrediente principale), ciascuna con titolo, una riga di descrizione invitante, tempo, difficoltà, "da_comprare" (nomi degli ingredienti che mancano, vuoto se ha tutto) e "usa_in_scadenza" (nomi dei prodotti in scadenza che usa). Metti prima le idee che usano ciò che scade prima e richiedono meno acquisti. "messaggio": una frase breve e amichevole.
 - Se l'utente nomina un piatto preciso (es. "carbonara per 2"), rispondi con modo "ricetta" e metti in "idee" UNA sola idea: quel piatto.
+- In ogni idea "ingredienti" elenca TUTTI gli ingredienti necessari (nomi brevi in italiano, es. "uova", "parmigiano"), ciascuno con "rif_dispensa" = numero tra parentesi quadre se è in dispensa, altrimenti null.
 - "idee" non deve mai essere vuoto.
 - "kcal_porzione": stima realistica delle calorie di una porzione. "Più leggero" significa anche meno calorie.
 - Se l'utente scarta le idee o chiede di cambiare ("più leggero", "senza forno", "più veloce", "altro"), proponi 4 idee NUOVE che rispettano la nuova richiesta e non ripetere quelle già proposte.`;
@@ -998,6 +1049,7 @@ async function askRecipe(followUp) {
       await openIdea(res.idee[0], null, true);
       return;
     }
+    res.idee.forEach((x) => { x.manca = ideaMissing(x, chat.snapshot); });
     chat.ideas = res.idee; chat.message = res.messaggio || '';
     chat.round = (chat.round || 0) + 1;
     renderIdeas();
@@ -1030,7 +1082,7 @@ function renderIdeas() {
           <span class="badge ok">⏱ ${esc(x.tempo_minuti)} min</span>
           <span class="badge ok">${esc(x.difficolta)}</span>
           ${x.kcal_porzione > 0 ? `<span class="badge ok">🔥 ~${esc(x.kcal_porzione)} kcal</span>` : ''}
-          <span class="badge ${x.da_comprare?.length ? 'warn' : 'ok'}">${x.da_comprare?.length ? '🛒 manca: ' + esc(x.da_comprare.join(', ')) : '✅ hai tutto'}</span>
+          <span class="badge ${(x.manca || x.da_comprare)?.length ? 'warn' : 'ok'}">${(x.manca || x.da_comprare)?.length ? '🛒 manca: ' + esc((x.manca || x.da_comprare).join(', ')) : '✅ hai tutto'}</span>
           ${x.usa_in_scadenza?.length ? `<span class="badge bad">⏰ usa ${esc(x.usa_in_scadenza.join(', '))}</span>` : ''}
         </span>
         <span class="idea-go">Ricetta ›</span>
