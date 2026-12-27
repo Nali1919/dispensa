@@ -313,3 +313,39 @@ function bankRecat(tx) {
   const same = casa.tx.filter((x) => x !== tx && x.mk === tx.mk && x.type === tx.type && x.cat !== tx.cat);
   if (same.length && confirm(`Metto in "${cat(tx.cat).name}" anche gli altri ${same.length} movimenti di ${tx.note || 'questo negozio'}?`)) same.forEach((x) => { x.cat = tx.cat; });
 }
+
+/* ---------- Cancellare i movimenti (con ripristino) ---------- */
+function openWipe() {
+  const trash = store.get('casa.txTrash', null);
+  const hand = casa.tx.filter((x) => x.src !== 'banca').length, all = casa.tx.length;
+  const btn = (act, label, n) => (n ? `<button type="button" class="btn danger full" style="margin-top:8px" data-action="${act}">${label} (${n})</button>` : '');
+  openCSheet(`
+    <h2>🗑️ Cancella movimenti</h2>
+    <p>${all ? 'Toglie spese ed entrate di tutti i mesi. Spese fisse, budget, categorie e promemoria restano.' : 'Non ci sono movimenti da cancellare.'}</p>
+    ${btn('all', 'Cancella tutto', all)}
+    ${hand && hand < all ? btn('hand', 'Cancella solo quelli non importati da ING', hand) : ''}
+    ${trash?.tx?.length ? `<button type="button" class="btn secondary full" style="margin-top:8px" data-action="back">↩️ Ripristina gli ultimi cancellati (${trash.tx.length})</button>` : ''}
+    <div class="row"><span class="grow"></span><button type="button" class="btn secondary" data-close>Chiudi</button></div>`, {
+    actions: { all: () => wipeTx(() => true), hand: () => wipeTx((x) => x.src !== 'banca'), back: restoreTx },
+  });
+}
+function wipeTx(pick) {
+  const gone = casa.tx.filter(pick);
+  if (!gone.length || !confirm(`Cancello ${gone.length} movimenti?`)) return;
+  // la copia si salva prima: se non c'è spazio non si cancella niente
+  if (!store.set('casa.txTrash', { at: Date.now(), tx: gone })) { toast('Memoria piena: non ho cancellato niente', 4000); return; }
+  casa.tx = casa.tx.filter((x) => !gone.includes(x));
+  casaSave('tx'); closeSheet();
+  setTimeout(() => toast('🗑️ Cancellati. Per ripensarci riapri "Cancella movimenti"', 4500), 50);
+}
+function restoreTx() {
+  const t = store.get('casa.txTrash', null); if (!t) return;
+  const ids = new Set(casa.tx.map((x) => x.id)), keys = new Set(casa.tx.map((x) => x.bank).filter(Boolean));
+  // se nel frattempo il file ING è stato ricaricato, non si creano doppioni
+  const back = t.tx.filter((x) => !ids.has(x.id) && !(x.bank && keys.has(x.bank)));
+  casa.tx.push(...back);
+  if (!store.set('casa.tx', casa.tx)) { toast('Memoria piena: non riesco a ripristinare', 4000); return; }
+  store.del('casa.txTrash'); casaRefresh(); closeSheet();
+  setTimeout(() => toast(`↩️ ${back.length} movimenti ripristinati`), 50);
+}
+$('#btn-wipe').addEventListener('click', openWipe);
