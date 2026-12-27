@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Casa Smart">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261212b">
+  <link rel="stylesheet" href="style.css?v=20261227b">
 </head>
 <body>
   <header class="topbar">
@@ -42,6 +42,7 @@
     <section id="view-money" class="view">
       <div class="month-nav"><button data-mnav="-1" aria-label="Mese precedente">◀</button><b id="money-month"></b><button data-mnav="1" aria-label="Mese successivo">▶</button></div>
       <div id="money-summary" class="summary money"></div>
+      <button type="button" class="btn primary full" data-bank-import style="margin-bottom:8px">🏦 Importa i movimenti da ING</button>
       <div class="row" style="margin-bottom:10px">
         <button type="button" class="btn secondary grow" data-casa-photo>📸 Scontrino / bolletta</button>
         <button type="button" class="btn secondary" id="btn-export">📤 Esporta</button>
@@ -283,6 +284,7 @@
 
   <!-- SCHEDA GENERICA DEL MODULO CASA (movimento, ricorrente, promemoria, budget, categoria) -->
   <input type="file" id="casa-photo-file" accept="image/*" hidden>
+  <input type="file" id="bank-file" hidden>
   <div id="csheet" class="sheet" hidden><form id="csheet-form" autocomplete="off"></form></div>
   <div id="chart-tip" class="chart-tip" hidden></div>
 
@@ -338,10 +340,11 @@
   </nav>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-  <script src="data.js?v=20261212b"></script>
-  <script src="app.js?v=20261212b"></script>
-  <script src="casa.js?v=20261212b"></script>
-  <script src="alerts.js?v=20261212b"></script>
-  <script src="extra.js?v=20261212b"></script>
+  <script src="data.js?v=20261227b"></script>
+  <script src="app.js?v=20261227b"></script>
+  <script src="casa.js?v=20261227b"></script>
+  <script src="bank.js?v=20261227b"></script>
+  <script src="alerts.js?v=20261227b"></script>
+  <script src="extra.js?v=20261227b"></script>
 </body>
 </html>

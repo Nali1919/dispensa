@@ -342,7 +342,7 @@ label.check select { width: auto; margin: 0; padding: 6px 8px; }
 /* ---- L'ho cucinata: quanto hai usato ---- */
 .use-row { border-bottom: 1px solid var(--line); padding: 10px 0; }
 .use-name { font-weight: 600; margin-bottom: 6px; }
-.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.use-row .seg { gap: 6px; flex-wrap: wrap; }
 .seg-opt { position: relative; }
 .seg-opt input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; pointer-events: none; }
 .seg-opt span { display: inline-block; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); font-size: .88rem; cursor: pointer; }
@@ -369,3 +369,20 @@ label.check select { width: auto; margin: 0; padding: 6px 8px; }
 .btn.mic.listening { background: #c0392b; border-color: #c0392b; color: #fff; animation: micPulse 1s ease-in-out infinite; }
 @keyframes micPulse { 50% { box-shadow: 0 0 0 6px rgba(192, 57, 43, .25); } }
 .set-block { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+
+/* ---- Importazione dalla banca ---- */
+#tx-cats { max-height: 300px; overflow-y: auto; }
+.bank-steps { padding-left: 22px; margin: 0 0 14px; line-height: 1.6; }
+.bank-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.bank-row.off .bank-main { opacity: .5; }
+.bank-row > input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }
+.bank-main { flex: 1; min-width: 0; }
+.bank-top { display: flex; justify-content: space-between; gap: 10px; }
+.bank-top b { min-width: 0; overflow-wrap: anywhere; }
+.bank-top span { white-space: nowrap; font-weight: 600; }
+.bank-top .in { color: var(--primary); }
+.bank-main select { margin: 6px 0 0; width: 100%; }
+.bank-main select.todo { border-color: var(--warn); }
+.bank-twin { margin: 12px 0; }
+.bank-twin .check { align-items: flex-start; margin: 10px 0; }
+.bank-foot { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); display: flex; gap: 8px; background: var(--card); padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); }

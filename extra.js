@@ -142,7 +142,7 @@ function menuDates(n) {
   for (let i = 0; i < n; i++) { out.push(localDayISO(d)); d.setDate(d.getDate() + 1); }
   return out;
 }
-function dayLabel(iso, long) {
+function menuDayLabel(iso, long) {
   const d = new Date(iso + 'T00:00:00');
   const rel = iso === localDayISO() ? 'Stasera' : '';
   return long ? `${DOW_LONG[d.getDay()]} ${d.getDate()}` : rel || `${DOW[d.getDay()]} ${d.getDate()}`;
@@ -160,7 +160,7 @@ async function makeMenu() {
   const dates = menuDates(n);
   const snapshot = pantry.map((p) => p.id);
   const prev = weekMenu?.giorni?.map((g) => g.titolo) || [];
-  const request = `Prepara il menu delle cene per ${n} sere: ${dates.map((d) => dayLabel(d, true)).join(', ')}.` +
+  const request = `Prepara il menu delle cene per ${n} sere: ${dates.map((d) => menuDayLabel(d, true)).join(', ')}.` +
     (prev.length ? `\nNon ripetere questi piatti del menu precedente: ${prev.join(', ')}.` : '');
   const btn = $('#btn-menu'); btn.disabled = true;
   status.textContent = '👨‍🍳 Lo chef sta pianificando la settimana…';
@@ -218,7 +218,7 @@ function renderMenu() {
     ${weekMenu.giorni.map((g, i) => {
       const manca = ideaMissing(g, weekMenu.snapshot);
       return `<div class="menu-day ${g.date < today ? 'past' : ''}">
-        <div class="md-day">${esc(dayLabel(g.date))}</div>
+        <div class="md-day">${esc(menuDayLabel(g.date))}</div>
         <div class="md-main">
           <b>${esc(g.titolo)}</b>
           <span class="muted small">${esc(g.descrizione)}</span>

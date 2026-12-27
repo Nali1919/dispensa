@@ -5,17 +5,43 @@
    ===================================================================== */
 
 const CASA_DEFAULT_CATS = [
-  { id: 'alimentari', name: 'Alimentari', e: '🛒', type: 'out' },
-  { id: 'casa', name: 'Casa e bollette', e: '🏠', type: 'out' },
-  { id: 'auto', name: 'Auto e trasporti', e: '🚗', type: 'out' },
-  { id: 'salute', name: 'Salute', e: '💊', type: 'out' },
-  { id: 'ristoranti', name: 'Ristoranti e bar', e: '🍽️', type: 'out' },
+  { id: 'alimentari', name: 'Spesa alimentare', e: '🛒', type: 'out' },
+  { id: 'bar', name: 'Bar e tabacchi', e: '☕', type: 'out' },
+  { id: 'ristoranti', name: 'Ristoranti', e: '🍽️', type: 'out' },
+  { id: 'consegne', name: 'Cibo a domicilio', e: '🛵', type: 'out' },
+  { id: 'affitto', name: 'Affitto o mutuo', e: '🔑', type: 'out' },
+  { id: 'condominio', name: 'Condominio', e: '🏢', type: 'out' },
+  { id: 'luce', name: 'Luce e gas', e: '💡', type: 'out' },
+  { id: 'acqua', name: 'Acqua e rifiuti', e: '🚰', type: 'out' },
+  { id: 'telefono', name: 'Telefono e internet', e: '📱', type: 'out' },
+  { id: 'casa', name: 'Casa e arredo', e: '🏠', type: 'out' },
+  { id: 'carburante', name: 'Carburante', e: '⛽', type: 'out' },
+  { id: 'auto', name: 'Auto e moto', e: '🚗', type: 'out' },
+  { id: 'parcheggi', name: 'Parcheggi e pedaggi', e: '🅿️', type: 'out' },
+  { id: 'trasporti', name: 'Mezzi, treni e taxi', e: '🚆', type: 'out' },
+  { id: 'farmacia', name: 'Farmacia', e: '💊', type: 'out' },
+  { id: 'salute', name: 'Visite e salute', e: '🩺', type: 'out' },
+  { id: 'persona', name: 'Cura della persona', e: '💇', type: 'out' },
+  { id: 'sport', name: 'Sport e palestra', e: '🏋️', type: 'out' },
+  { id: 'abbigliamento', name: 'Vestiti e scarpe', e: '👕', type: 'out' },
+  { id: 'tecnologia', name: 'Elettronica', e: '💻', type: 'out' },
+  { id: 'online', name: 'Acquisti online', e: '📦', type: 'out' },
+  { id: 'figli', name: 'Figli', e: '🧸', type: 'out' },
+  { id: 'scuola', name: 'Scuola e libri', e: '📚', type: 'out' },
+  { id: 'animali', name: 'Animali', e: '🐾', type: 'out' },
   { id: 'svago', name: 'Svago', e: '🎉', type: 'out' },
-  { id: 'abbigliamento', name: 'Abbigliamento', e: '👕', type: 'out' },
+  { id: 'viaggi', name: 'Viaggi e vacanze', e: '✈️', type: 'out' },
   { id: 'abbonamenti', name: 'Abbonamenti', e: '📺', type: 'out' },
-  { id: 'tasse', name: 'Tasse e assicurazioni', e: '🧾', type: 'out' },
-  { id: 'altro', name: 'Altro', e: '📦', type: 'out' },
+  { id: 'regali', name: 'Regali e donazioni', e: '🎁', type: 'out' },
+  { id: 'assicurazioni', name: 'Assicurazioni', e: '🛡️', type: 'out' },
+  { id: 'tasse', name: 'Tasse e multe', e: '🧾', type: 'out' },
+  { id: 'banca', name: 'Costi della banca', e: '🏦', type: 'out' },
+  { id: 'carta', name: 'Carta di credito', e: '💳', type: 'out' },
+  { id: 'contanti', name: 'Contanti prelevati', e: '💶', type: 'out' },
+  { id: 'bonifici', name: 'Bonifici a persone', e: '🤝', type: 'out' },
+  { id: 'altro', name: 'Altro', e: '❔', type: 'out' },
   { id: 'stipendio', name: 'Stipendio', e: '💼', type: 'in' },
+  { id: 'rimborsi', name: 'Rimborsi', e: '↩️', type: 'in' },
   { id: 'entrate', name: 'Altre entrate', e: '💰', type: 'in' },
 ];
 const FREQ_LABEL = { 1: 'ogni mese', 2: 'ogni 2 mesi', 3: 'ogni 3 mesi', 6: 'ogni 6 mesi', 12: 'ogni anno' };
@@ -136,7 +162,7 @@ function txRow(x) {
   const c = cat(x.cat);
   return `<div class="tx" data-edit-tx="${x.id}">
     <span class="ic">${c.e}</span>
-    <span class="txt"><div class="t1">${esc(x.note || c.name)}</div><div class="t2">${esc(c.name)}${x.recId ? ' · 🔁 ricorrente' : ''}${x.src === 'scontrino' ? ' · 🧾 scontrino' : ''}</div></span>
+    <span class="txt"><div class="t1">${esc(x.note || c.name)}</div><div class="t2">${esc(c.name)}${x.recId ? ' · 🔁 ricorrente' : ''}${x.src === 'scontrino' ? ' · 🧾 scontrino' : ''}${x.src === 'banca' ? ' · 🏦 ING' : ''}</div></span>
     <span class="amt ${x.type === 'in' ? 'in' : ''}">${x.type === 'in' ? '+' : '−'}${eur(x.amount)}</span>
   </div>`;
 }
@@ -209,7 +235,7 @@ function openTxForm(tx, preset = {}, title) {
         if (!cats.some((c) => c.id === catId)) catId = type === 'in' ? 'stipendio' : 'altro';
         form.querySelector('#tx-cats').innerHTML = cats.map((c) => `<button type="button" class="cat-btn ${c.id === catId ? 'on' : ''}" data-c="${c.id}"><span>${c.e}</span>${esc(c.name)}</button>`).join('');
       };
-      renderCats();
+      renderCats(); form.querySelector('.cat-btn.on')?.scrollIntoView({ block: 'nearest' });
       form.querySelector('#tx-type').addEventListener('click', (e) => {
         const b = e.target.closest('[data-t]'); if (!b) return;
         type = b.dataset.t; form.querySelectorAll('#tx-type button').forEach((y) => y.classList.toggle('on', y === b)); renderCats();
@@ -221,7 +247,7 @@ function openTxForm(tx, preset = {}, title) {
       const amount = parseAmount(form.elements.amount.value);
       if (!(amount > 0)) { toast('Inserisci un importo valido'); return false; }
       const data = { type, amount, cat: catId, date: form.elements.date.value || todayISO(), note: form.elements.note.value.trim() };
-      if (tx) Object.assign(tx, data);
+      if (tx) { const was = tx.cat; Object.assign(tx, data); if (was !== tx.cat) bankRecat(tx); }
       else casa.tx.push({ id: newId(), created: Date.now(), ...data, ...(preset.recId ? { recId: preset.recId } : {}), ...(preset.src ? { src: preset.src } : {}) });
       casaSave('tx');
       budgetToast(data);
@@ -651,10 +677,11 @@ function casaOfferReceiptExpense(res) {
 }
 
 /* ---------- Backup (chiamate da app.js) ---------- */
-function casaExport() { return { tx: casa.tx, rec: casa.rec, rem: casa.rem, budget: casa.budget, cats: casa.cats }; }
+function casaExport() { return { tx: casa.tx, rec: casa.rec, rem: casa.rem, budget: casa.budget, cats: casa.cats, rules: bankRules }; }
 function casaImport(d) {
   for (const k of ['tx', 'rec', 'rem', 'cats']) if (Array.isArray(d[k])) { casa[k] = d[k].filter((x) => x && x.id); store.set('casa.' + k, casa[k]); }
   if (d.budget && typeof d.budget === 'object') { casa.budget = d.budget; store.set('casa.budget', casa.budget); }
+  if (d.rules && typeof d.rules === 'object') { bankRules = d.rules; store.set('casa.rules', bankRules); }
   casaRefresh();
 }
 
